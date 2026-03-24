@@ -49,3 +49,7 @@ Now, please go ahead and do the following:
 
 Create the instructions for the dedicated Azure AVM Bicep agent to use to create the IAC scripts. This agent should have everyhing needed in order to create a complete IAC scripts that will create the designed Azure Architecture. This part will contain only Azure infrastructure information, nothing related to deploying the solution to the environment. However, it should address the part of the EntraID and creating and configuring everything needed for this part as well.
 Let me know which is the file that holds the instructions.
+
+## Follow up instructions
+
+Make sure you instruct the agent to have a specific bicep output, in a specific folder with specific naming.
