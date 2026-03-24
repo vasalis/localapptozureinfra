@@ -29,3 +29,7 @@ Can you please elaborate on how this will be implemented and how it aligns with 
 
 Go ahead with the Container App option. Make sure you create a complete Mermaid Azure Architectural Diagram.
 Before you go ahead with the implementation let me review the architectural diagram.
+
+## Ask for a more high level Architecural Diagram
+
+I saw the diagram is too detailed, can you create a more high level one, which basic Azure components?

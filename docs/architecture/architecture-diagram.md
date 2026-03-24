@@ -4,7 +4,44 @@
 
 **Azure Container Apps** with Entra ID EasyAuth, backed by Azure File Share for persistent storage, monitored via Log Analytics, and deployed through GitHub Actions.
 
-## Complete Architecture
+## High-Level Architecture
+
+```mermaid
+flowchart LR
+    classDef user fill:#D4E6F1,stroke:#2874A6,stroke-width:2px,color:#1B4F72
+    classDef identity fill:#F5CBA7,stroke:#CA6F1E,stroke-width:2px,color:#784212
+    classDef azure fill:#AED6F1,stroke:#2E86C1,stroke-width:2px,color:#1A5276
+    classDef storage fill:#FAD7A0,stroke:#D68910,stroke-width:2px,color:#7E5109
+    classDef monitor fill:#D2B4DE,stroke:#7D3C98,stroke-width:2px,color:#4A235A
+    classDef cicd fill:#A9DFBF,stroke:#27AE60,stroke-width:2px,color:#1E8449
+
+    User["👤 User\n(Browser)"]:::user
+
+    EntraID["🔐 Microsoft\nEntra ID"]:::identity
+
+    subgraph Azure ["☁️ Azure"]
+        direction TB
+        EasyAuth["🛡️ EasyAuth\n(Auth Middleware)"]:::azure
+        ContainerApp["⚙️ Container App\n(OpenClaw Gateway)"]:::azure
+        FileShare["💾 Azure Files\n(Persistent Storage)"]:::storage
+        KeyVault["🔑 Key Vault\n(Secrets)"]:::storage
+        LogAnalytics["📊 Log Analytics\n(Monitoring)"]:::monitor
+    end
+
+    GitHub["🚀 GitHub Actions\n(CI/CD)"]:::cicd
+
+    User -->|"HTTPS"| EasyAuth
+    EasyAuth <-->|"Authenticate"| EntraID
+    EasyAuth -->|"Authorized\ntraffic only"| ContainerApp
+    ContainerApp -->|"Mount"| FileShare
+    ContainerApp -->|"Read secrets"| KeyVault
+    ContainerApp -->|"Logs"| LogAnalytics
+    GitHub -->|"Deploy"| ContainerApp
+```
+
+---
+
+## Detailed Architecture (Reference)
 
 ```mermaid
 flowchart TB
