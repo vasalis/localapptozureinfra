@@ -2,7 +2,7 @@
 
 ## Status
 
-**PROPOSED** — Awaiting decision
+**ACCEPTED** — Azure Container Apps (Option A) selected on 2026-03-24
 
 ## Context
 
@@ -106,4 +106,4 @@ We need to deploy OpenClaw (a containerized Node.js Gateway with WebSocket suppo
 
 ## Decision
 
-**⏳ Pending your selection.** Please review the options above and let me know which option you'd like to proceed with (A, B, or C), and I'll create the full architecture diagram and implementation plan.
+**Option A: Azure Container Apps** — accepted by stakeholder on 2026-03-24. Proceeding with full architecture and implementation.

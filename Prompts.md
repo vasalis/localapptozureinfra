@@ -24,3 +24,8 @@ I am between option A and option B, but,
 I have zero understanding on what Entra ID auth is and how this implementation will achieve the required authentication.
 Moreover, I don't know anything on how to implement this.
 Can you please elaborate on how this will be implemented and how it aligns with my initial requirements?
+
+## Go ahead Prompt
+
+Go ahead with the Container App option. Make sure you create a complete Mermaid Azure Architectural Diagram.
+Before you go ahead with the implementation let me review the architectural diagram.
