@@ -42,3 +42,10 @@ Looking the architectural diagram , I see no container registries. Can you expla
 
 I would like to use Azure Conainer Registry, so I use a specific version of OpenClaw and also I can add my code checks as well. 
 Please update the architecture to depict this change, in both high-level and detailed versions.
+
+## Go ahead with the implementation
+
+Now, please go ahead and do the following:
+
+Create the instructions for the dedicated Azure AVM Bicep agent to use to create the IAC scripts. This agent should have everyhing needed in order to create a complete IAC scripts that will create the designed Azure Architecture. This part will contain only Azure infrastructure information, nothing related to deploying the solution to the environment. However, it should address the part of the EntraID and creating and configuring everything needed for this part as well.
+Let me know which is the file that holds the instructions.
