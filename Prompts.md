@@ -1,0 +1,19 @@
+# Scope of Work / Idea.
+
+The idea is deploy OpenClaw on Azure, but locking it down on specific EntraID users.
+Making sure Azure Cloud best practices are followed.
+
+## Initial Prompt
+
+I am looking to deploy OpenClaw (https://github.com/openclaw/openclaw) on Azure. I have the following requirements:
+
+1. I need the Azure architecture to follow Azure Cloud Best practices.
+2. I need to lock down the service, so only specific EntraID users have access.
+
+Please do the following:
+
+1. Create a project structure for this specific project. Make sure you keep seperate the architecture part and the implemtation part.
+2. Suggest the best Azure architecture for this. If there are more than one options to do this, make a table with the pros and cons and let me decide before you continue.
+3. Once, we decide on the architecture, create a Mermaid diagram, showing the complete architecture.
+
+In case that you are not sure about something, please ask me so I can point you to the correct direction.
