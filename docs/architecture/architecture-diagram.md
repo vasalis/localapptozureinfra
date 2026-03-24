@@ -14,6 +14,7 @@ flowchart LR
     classDef storage fill:#FAD7A0,stroke:#D68910,stroke-width:2px,color:#7E5109
     classDef monitor fill:#D2B4DE,stroke:#7D3C98,stroke-width:2px,color:#4A235A
     classDef cicd fill:#A9DFBF,stroke:#27AE60,stroke-width:2px,color:#1E8449
+    classDef registry fill:#F9E79F,stroke:#B7950B,stroke-width:2px,color:#7D6608
 
     User["👤 User\n(Browser)"]:::user
 
@@ -21,6 +22,7 @@ flowchart LR
 
     subgraph Azure ["☁️ Azure"]
         direction TB
+        ACR["📦 Container Registry\n(ACR)"]:::registry
         EasyAuth["🛡️ EasyAuth\n(Auth Middleware)"]:::azure
         ContainerApp["⚙️ Container App\n(OpenClaw Gateway)"]:::azure
         FileShare["💾 Azure Files\n(Persistent Storage)"]:::storage
@@ -33,10 +35,11 @@ flowchart LR
     User -->|"HTTPS"| EasyAuth
     EasyAuth <-->|"Authenticate"| EntraID
     EasyAuth -->|"Authorized\ntraffic only"| ContainerApp
+    GitHub -->|"Build, scan\n& push image"| ACR
+    ACR -->|"Pull image"| ContainerApp
     ContainerApp -->|"Mount"| FileShare
     ContainerApp -->|"Read secrets"| KeyVault
     ContainerApp -->|"Logs"| LogAnalytics
-    GitHub -->|"Deploy"| ContainerApp
 ```
 
 ---
@@ -87,7 +90,7 @@ flowchart TB
         subgraph COMPUTE ["⚙️ Azure Container Apps"]
             ACA_ENV["Container Apps Environment\ncae-openclaw"]
             EASYAUTH["EasyAuth Sidecar\n(Built-in Auth Middleware)"]
-            ACA_APP["Container App: ca-openclaw\nImage: ghcr.io/openclaw/openclaw:latest\nPort: 18789\nMin replicas: 1 | Max: 3"]
+            ACA_APP["Container App: ca-openclaw\nImage: acropenclaw.azurecr.io/openclaw:<version>\nPort: 18789\nMin replicas: 1 | Max: 3"]
             MI["Managed Identity\n(System-Assigned)"]
 
             ACA_ENV --> EASYAUTH
@@ -131,31 +134,45 @@ flowchart TB
 
     end
 
+        %% ── Container Registry ──
+        subgraph REGISTRY ["📦 Container Registry"]
+            ACR["Azure Container Registry\nacropenclaw.azurecr.io\n(Basic SKU)"]
+            PE_ACR["Private Endpoint\n(ACR → snet-pe)"]
+
+            ACR -.- PE_ACR
+        end
+
+    end
+
     %% ── CI/CD ──
     subgraph CICD ["🚀 CI/CD"]
         GH["GitHub Repository"]
         GHA["GitHub Actions\nWorkflow: deploy.yml"]
-        GHCR["ghcr.io/openclaw/openclaw\n(Container Registry)"]
+        GHCR["ghcr.io/openclaw/openclaw\n(Upstream Source)"]
 
         GH --> GHA
-        GHA -->|"Pull image"| GHCR
+        GHA -->|"1. Pull upstream image"| GHCR
     end
 
     %% ── Connections ──
-    U -->|"1. HTTPS request"| EASYAUTH
-    EASYAUTH -->|"2. Redirect unauthenticated\nto login"| AAD
-    AAD -->|"3. Validate credentials\n+ check user assignment"| EASYAUTH
-    EASYAUTH -->|"4. Forward authenticated\nrequest (HTTP headers)"| ACA_APP
+    U -->|"HTTPS request"| EASYAUTH
+    EASYAUTH -->|"Redirect unauthenticated\nto login"| AAD
+    AAD -->|"Validate credentials\n+ check user assignment"| EASYAUTH
+    EASYAUTH -->|"Forward authenticated\nrequest (HTTP headers)"| ACA_APP
 
     SUBNET_ACA --- ACA_ENV
     SUBNET_PE --- PE_SA
     SUBNET_PE --- PE_KV
+    SUBNET_PE --- PE_ACR
+
+    GHA -->|"2. Scan & push\nto ACR"| ACR
+    GHA -->|"3. Deploy Bicep +\nUpdate container image"| ACA_APP
+    ACA_APP -->|"Pull image"| ACR
 
     MI -->|"Access secrets"| KV
+    MI -->|"Pull images"| ACR
     ACA_APP -->|"Mount volume"| FS
     ACA_APP -->|"Logs & metrics"| LAW
-
-    GHA -->|"Deploy Bicep +\nUpdate container image"| ACA_APP
 
     %% ── Apply Styles ──
     class U user
@@ -164,6 +181,7 @@ flowchart TB
     class ACA_ENV,EASYAUTH,ACA_APP,MI compute
     class SA,FS,PE_SA storage
     class KV,PE_KV,SEC1,SEC2,SEC3 storage
+    class ACR,PE_ACR registry
     class LAW,AI,ALERTS monitor
     class GH,GHA cicd
     class GHCR registry
@@ -223,7 +241,8 @@ sequenceDiagram
 | **Subnet (ACA)** | `snet-aca` | Hosts Container Apps Environment |
 | **Subnet (PE)** | `snet-pe` | Private Endpoints for Storage + Key Vault |
 | **Container Apps Environment** | `cae-openclaw` | Managed environment for container apps |
-| **Container App** | `ca-openclaw` | OpenClaw Gateway (image from ghcr.io) |
+| **Container App** | `ca-openclaw` | OpenClaw Gateway (image from ACR) |
+| **Container Registry** | `acropenclaw` | Azure Container Registry (Basic SKU) — mirrors & scans images |
 | **EasyAuth** | (built-in) | Entra ID authentication middleware |
 | **Managed Identity** | System-assigned | Passwordless access to Key Vault |
 | **Storage Account** | `stopenclawprod` | Hosts file share for persistent data |
@@ -232,7 +251,7 @@ sequenceDiagram
 | **Log Analytics** | `law-openclaw` | Centralized logging and diagnostics |
 | **Application Insights** | `ai-openclaw` | Application performance monitoring |
 | **Alert Rules** | (multiple) | Health probe failures, errors, container restarts |
-| **Private Endpoints** | (Storage + KV) | Ensure storage/secrets traffic stays on VNet |
+| **Private Endpoints** | (Storage + KV + ACR) | Ensure storage/secrets/image pull traffic stays on VNet |
 | **Entra ID App Registration** | `OpenClaw-Production` | OAuth2 app for EasyAuth |
 | **Enterprise Application** | (auto-created) | User Assignment Required = true |
 
@@ -240,8 +259,8 @@ sequenceDiagram
 
 | Pillar | How This Architecture Addresses It |
 |---|---|
-| **Security** | Entra ID EasyAuth (zero-trust auth), VNet integration, Private Endpoints (no public storage/KV), Managed Identity (no stored credentials), Key Vault for secrets, HTTPS-only ingress |
+| **Security** | Entra ID EasyAuth (zero-trust auth), VNet integration, Private Endpoints (no public storage/KV/ACR), Managed Identity (no stored credentials), Key Vault for secrets, HTTPS-only ingress, ACR image scanning |
 | **Reliability** | Health probes (`/healthz`, `/readyz`), min 1 replica (always-on), auto-restart on failure, Azure Files (LRS/ZRS redundancy), Alert Rules for automated incident detection |
 | **Performance** | Consumption plan auto-scales 1→3 replicas, WebSocket session affinity, Azure Files low-latency mount, Container Apps KEDA scaling |
 | **Cost Optimization** | Consumption-based pricing (pay-per-use), free EasyAuth, free managed certificates, single container (minimal footprint), alerts prevent runaway costs |
-| **Operational Excellence** | Bicep IaC (repeatable deployments), GitHub Actions CI/CD, Log Analytics centralized logging, Application Insights APM, separate dev/prod environments |
+| **Operational Excellence** | Bicep IaC (repeatable deployments), GitHub Actions CI/CD (build → scan → push to ACR → deploy), Log Analytics centralized logging, Application Insights APM, separate dev/prod environments, pinned image versions in ACR |

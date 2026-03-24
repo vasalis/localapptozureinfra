@@ -33,3 +33,12 @@ Before you go ahead with the implementation let me review the architectural diag
 ## Ask for a more high level Architecural Diagram
 
 I saw the diagram is too detailed, can you create a more high level one, which basic Azure components?
+
+## Ask for Container Registry, why is it missing?
+
+Looking the architectural diagram , I see no container registries. Can you explain how the CI/CD pipeline is going to work?
+
+## Add Container Registry to the architecture.
+
+I would like to use Azure Conainer Registry, so I use a specific version of OpenClaw and also I can add my code checks as well. 
+Please update the architecture to depict this change, in both high-level and detailed versions.
