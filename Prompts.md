@@ -17,3 +17,10 @@ Please do the following:
 3. Once, we decide on the architecture, create a Mermaid diagram, showing the complete architecture.
 
 In case that you are not sure about something, please ask me so I can point you to the correct direction.
+
+## Subsequent Prompt
+
+I am between option A and option B, but,
+I have zero understanding on what Entra ID auth is and how this implementation will achieve the required authentication.
+Moreover, I don't know anything on how to implement this.
+Can you please elaborate on how this will be implemented and how it aligns with my initial requirements?
