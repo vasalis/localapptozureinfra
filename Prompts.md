@@ -53,3 +53,14 @@ Let me know which is the file that holds the instructions.
 ## Follow up instructions
 
 Make sure you instruct the agent to have a specific bicep output, in a specific folder with specific naming.
+
+## Create bicep
+
+Have instructions.md on the context.
+Please go ahead and implement your instructions.
+
+## Parallel action with Copilot CLI
+
+Please go ahead and create GitHub Actions that do the following: 
+1. Create the Azure enviroment
+2. Deploy OpenClaw using Azure Container Registry.

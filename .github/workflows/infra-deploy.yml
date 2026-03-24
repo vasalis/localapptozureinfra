@@ -1,0 +1,123 @@
+name: Deploy Azure Infrastructure
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target environment'
+        required: true
+        type: choice
+        options:
+          - dev
+          - prod
+      location:
+        description: 'Azure region'
+        required: false
+        default: 'westeurope'
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  RESOURCE_GROUP: rg-openclaw-${{ github.event.inputs.environment }}
+
+jobs:
+  validate:
+    name: Validate Bicep
+    runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.environment }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Login to Azure
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Validate Bicep templates
+        uses: azure/cli@v2
+        with:
+          inlineScript: |
+            az bicep build --file infra/main.bicep
+            echo "✅ Bicep compilation successful"
+
+      - name: Run what-if deployment
+        uses: azure/cli@v2
+        with:
+          inlineScript: |
+            az deployment group what-if \
+              --resource-group ${{ env.RESOURCE_GROUP }} \
+              --template-file infra/main.bicep \
+              --parameters infra/environments/${{ github.event.inputs.environment }}/${{ github.event.inputs.environment }}.bicepparam \
+              --parameters location=${{ github.event.inputs.location }}
+
+  deploy:
+    name: Deploy Infrastructure
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.environment }}
+    outputs:
+      containerAppFqdn: ${{ steps.deploy.outputs.containerAppFqdn }}
+      containerRegistryLoginServer: ${{ steps.deploy.outputs.containerRegistryLoginServer }}
+      containerAppName: ${{ steps.deploy.outputs.containerAppName }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Login to Azure
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Create resource group
+        uses: azure/cli@v2
+        with:
+          inlineScript: |
+            az group create \
+              --name ${{ env.RESOURCE_GROUP }} \
+              --location ${{ github.event.inputs.location }} \
+              --tags project=openclaw environment=${{ github.event.inputs.environment }} managedBy=bicep
+
+      - name: Deploy Bicep templates
+        id: deploy
+        uses: azure/cli@v2
+        with:
+          inlineScript: |
+            DEPLOYMENT_OUTPUT=$(az deployment group create \
+              --resource-group ${{ env.RESOURCE_GROUP }} \
+              --template-file infra/main.bicep \
+              --parameters infra/environments/${{ github.event.inputs.environment }}/${{ github.event.inputs.environment }}.bicepparam \
+              --parameters location=${{ github.event.inputs.location }} \
+              --name "openclaw-infra-$(date +%Y%m%d%H%M%S)" \
+              --query properties.outputs \
+              --output json)
+
+            echo "📋 Deployment outputs:"
+            echo "$DEPLOYMENT_OUTPUT" | jq .
+
+            # Extract key outputs for downstream jobs
+            echo "containerAppFqdn=$(echo $DEPLOYMENT_OUTPUT | jq -r '.containerAppFqdn.value')" >> "$GITHUB_OUTPUT"
+            echo "containerRegistryLoginServer=$(echo $DEPLOYMENT_OUTPUT | jq -r '.containerRegistryLoginServer.value')" >> "$GITHUB_OUTPUT"
+            echo "containerAppName=$(echo $DEPLOYMENT_OUTPUT | jq -r '.containerAppName.value')" >> "$GITHUB_OUTPUT"
+
+      - name: Display deployment summary
+        run: |
+          echo "## 🚀 Infrastructure Deployment Complete" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Property | Value |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Environment | \`${{ github.event.inputs.environment }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Resource Group | \`${{ env.RESOURCE_GROUP }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Container App FQDN | \`${{ steps.deploy.outputs.containerAppFqdn }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| ACR Login Server | \`${{ steps.deploy.outputs.containerRegistryLoginServer }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Post-deployment steps" >> "$GITHUB_STEP_SUMMARY"
+          echo "1. Assign users to the Enterprise Application in Entra Admin Center" >> "$GITHUB_STEP_SUMMARY"
+          echo "2. Populate provider API key secrets in Key Vault" >> "$GITHUB_STEP_SUMMARY"
+          echo "3. Run the **Deploy OpenClaw Application** workflow to push the container image" >> "$GITHUB_STEP_SUMMARY"

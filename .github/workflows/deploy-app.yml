@@ -1,0 +1,152 @@
+name: Deploy OpenClaw Application
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target environment'
+        required: true
+        type: choice
+        options:
+          - dev
+          - prod
+      image_tag:
+        description: 'OpenClaw image tag to deploy (e.g., latest, 2026.3.23)'
+        required: true
+        default: 'latest'
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  RESOURCE_GROUP: rg-openclaw-${{ github.event.inputs.environment }}
+  ACR_NAME: acropenclaw${{ github.event.inputs.environment }}
+  CONTAINER_APP_NAME: ca-openclaw-${{ github.event.inputs.environment }}
+  SOURCE_IMAGE: ghcr.io/openclaw/openclaw:${{ github.event.inputs.image_tag }}
+
+jobs:
+  push-to-acr:
+    name: Push Image to ACR
+    runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.environment }}
+    outputs:
+      acr_image: ${{ steps.push.outputs.acr_image }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Login to Azure
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Login to Azure Container Registry
+        uses: azure/cli@v2
+        with:
+          inlineScript: |
+            az acr login --name ${{ env.ACR_NAME }}
+
+      - name: Pull, tag, and push OpenClaw image
+        id: push
+        run: |
+          ACR_LOGIN_SERVER="${{ env.ACR_NAME }}.azurecr.io"
+          ACR_IMAGE="${ACR_LOGIN_SERVER}/openclaw:${{ github.event.inputs.image_tag }}"
+
+          echo "📥 Pulling source image: ${{ env.SOURCE_IMAGE }}"
+          docker pull ${{ env.SOURCE_IMAGE }}
+
+          echo "🏷️ Tagging as: ${ACR_IMAGE}"
+          docker tag ${{ env.SOURCE_IMAGE }} "${ACR_IMAGE}"
+
+          echo "📤 Pushing to ACR: ${ACR_IMAGE}"
+          docker push "${ACR_IMAGE}"
+
+          # Also tag as latest in ACR for convenience
+          LATEST_IMAGE="${ACR_LOGIN_SERVER}/openclaw:latest"
+          docker tag ${{ env.SOURCE_IMAGE }} "${LATEST_IMAGE}"
+          docker push "${LATEST_IMAGE}"
+
+          echo "acr_image=${ACR_IMAGE}" >> "$GITHUB_OUTPUT"
+          echo "✅ Image pushed successfully"
+
+  deploy-container-app:
+    name: Deploy to Container App
+    needs: push-to-acr
+    runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.environment }}
+    steps:
+      - name: Login to Azure
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Update Container App with new image
+        uses: azure/cli@v2
+        with:
+          inlineScript: |
+            ACR_IMAGE="${{ needs.push-to-acr.outputs.acr_image }}"
+
+            echo "🚀 Updating Container App '${{ env.CONTAINER_APP_NAME }}' with image: ${ACR_IMAGE}"
+
+            az containerapp update \
+              --name ${{ env.CONTAINER_APP_NAME }} \
+              --resource-group ${{ env.RESOURCE_GROUP }} \
+              --image "${ACR_IMAGE}"
+
+            echo "✅ Container App updated"
+
+      - name: Verify deployment
+        uses: azure/cli@v2
+        with:
+          inlineScript: |
+            echo "⏳ Waiting for new revision to become active..."
+
+            # Get the latest revision
+            LATEST_REVISION=$(az containerapp revision list \
+              --name ${{ env.CONTAINER_APP_NAME }} \
+              --resource-group ${{ env.RESOURCE_GROUP }} \
+              --query "[0].name" \
+              --output tsv)
+
+            echo "Latest revision: ${LATEST_REVISION}"
+
+            # Get the FQDN
+            FQDN=$(az containerapp show \
+              --name ${{ env.CONTAINER_APP_NAME }} \
+              --resource-group ${{ env.RESOURCE_GROUP }} \
+              --query "properties.configuration.ingress.fqdn" \
+              --output tsv)
+
+            echo "🌐 Application URL: https://${FQDN}"
+
+            # Check the provisioning state
+            STATE=$(az containerapp revision show \
+              --name ${{ env.CONTAINER_APP_NAME }} \
+              --resource-group ${{ env.RESOURCE_GROUP }} \
+              --revision "${LATEST_REVISION}" \
+              --query "properties.runningState" \
+              --output tsv)
+
+            echo "Revision state: ${STATE}"
+
+            if [ "${STATE}" != "Running" ] && [ "${STATE}" != "Processing" ]; then
+              echo "⚠️ Revision is in state '${STATE}' — check Container App logs"
+            else
+              echo "✅ Revision is ${STATE}"
+            fi
+
+      - name: Display deployment summary
+        run: |
+          echo "## 🐾 OpenClaw Deployment Complete" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Property | Value |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Environment | \`${{ github.event.inputs.environment }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Image | \`${{ needs.push-to-acr.outputs.acr_image }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Container App | \`${{ env.CONTAINER_APP_NAME }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Source Tag | \`${{ github.event.inputs.image_tag }}\` |" >> "$GITHUB_STEP_SUMMARY"
