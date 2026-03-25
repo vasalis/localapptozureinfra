@@ -64,3 +64,16 @@ Please go ahead and implement your instructions.
 Please go ahead and create GitHub Actions that do the following: 
 1. Create the Azure enviroment
 2. Deploy OpenClaw using Azure Container Registry.
+
+## Infra gaps
+
+My end goal is to have a 100% fully automated deployment procedure that I can either run locally from my pc or using some CI/CD pipeline like GitHub actions.
+I am not sure that the Bicep modules and scripts created are covering a 100% fully automated deployment.
+I am concerned especially about the App Registration and how it is addressed, please focus on this as well.
+Please check if there is anything missing for a fully automated deployment, and do a thorough but short analysis on the gaps.
+
+## App Registration Handling
+
+Before implementing the changes describe how you are going to handle the App Registration creation in relation to the things missing.
+
+-> yes, go ahead and implement it.

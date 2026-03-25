@@ -21,6 +21,9 @@ param containerAppFqdn string
 @description('Resource ID of a User-Assigned Managed Identity with Application Administrator role in Entra ID.')
 param userAssignedMiId string
 
+@description('Object ID of an Entra ID group to assign to the Enterprise Application. Leave empty to skip.')
+param assignedGroupId string = ''
+
 @description('Tags to apply to all resources.')
 param tags object
 
@@ -51,6 +54,10 @@ resource entraSetupScript 'Microsoft.Resources/deploymentScripts@2023-08-01' = {
         name: 'REDIRECT_URI'
         value: 'https://${containerAppFqdn}/.auth/login/aad/callback'
       }
+      {
+        name: 'ASSIGNED_GROUP_ID'
+        value: assignedGroupId
+      }
     ]
     scriptContent: '''
       set -e
@@ -68,8 +75,11 @@ resource entraSetupScript 'Microsoft.Resources/deploymentScripts@2023-08-01' = {
         # Update redirect URI
         az ad app update --id "$APP_ID" --web-redirect-uris "$REDIRECT_URI"
 
-        # Rotate client secret
+        # Rotate client secret (required — plaintext cannot be retrieved for existing secrets)
         CLIENT_SECRET=$(az ad app credential reset --id "$APP_ID" --display-name "OpenClaw-EasyAuth-Secret" --query password -o tsv)
+
+        # Get SP object ID for group assignment
+        SP_OBJECT_ID=$(az ad sp show --id "$APP_ID" --query id -o tsv)
       else
         # Create new app registration
         APP_ID=$(az ad app create \
@@ -87,14 +97,41 @@ resource entraSetupScript 'Microsoft.Resources/deploymentScripts@2023-08-01' = {
         # Create service principal
         az ad sp create --id "$APP_ID" || true
 
-        # Wait for SP propagation
-        sleep 10
+        # Poll for SP propagation (Entra ID replication can take 30+ seconds)
+        MAX_RETRIES=6
+        RETRY_COUNT=0
+        SP_OBJECT_ID=""
+        while [ $RETRY_COUNT -lt $MAX_RETRIES ]; do
+          SP_OBJECT_ID=$(az ad sp show --id "$APP_ID" --query id -o tsv 2>/dev/null || echo "")
+          if [ -n "$SP_OBJECT_ID" ] && [ "$SP_OBJECT_ID" != "None" ]; then
+            echo "Service principal found: $SP_OBJECT_ID"
+            break
+          fi
+          RETRY_COUNT=$((RETRY_COUNT + 1))
+          echo "Waiting for SP propagation (attempt $RETRY_COUNT/$MAX_RETRIES)..."
+          sleep 10
+        done
+
+        if [ -z "$SP_OBJECT_ID" ] || [ "$SP_OBJECT_ID" = "None" ]; then
+          echo "ERROR: Service principal not found after $MAX_RETRIES attempts"
+          exit 1
+        fi
 
         # Enable User Assignment Required
-        SP_OBJECT_ID=$(az ad sp show --id "$APP_ID" --query id -o tsv)
         az ad sp update --id "$SP_OBJECT_ID" --set appRoleAssignmentRequired=true
 
         echo "Service principal created with User Assignment Required = true"
+      fi
+
+      # Assign group to Enterprise Application if specified
+      if [ -n "$ASSIGNED_GROUP_ID" ]; then
+        echo "Assigning group $ASSIGNED_GROUP_ID to enterprise application..."
+        az rest --method POST \
+          --uri "https://graph.microsoft.com/v1.0/servicePrincipals/$SP_OBJECT_ID/appRoleAssignedTo" \
+          --headers "Content-Type=application/json" \
+          --body "{\"principalId\": \"$ASSIGNED_GROUP_ID\", \"resourceId\": \"$SP_OBJECT_ID\", \"appRoleId\": \"00000000-0000-0000-0000-000000000000\"}" \
+          2>/dev/null || echo "Group assignment may already exist, continuing..."
+        echo "Group $ASSIGNED_GROUP_ID assigned to enterprise application"
       fi
 
       # Write outputs

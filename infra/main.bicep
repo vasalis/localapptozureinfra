@@ -55,6 +55,9 @@ param enablePurgeProtection bool
 @description('Resource ID of User-Assigned Managed Identity with Entra ID Application Administrator role.')
 param entraUserAssignedMiId string
 
+@description('Object ID of an Entra ID group to assign to the Enterprise Application. Leave empty to skip.')
+param entraAssignedGroupId string = ''
+
 @description('Resource tags.')
 param tags object = {}
 
@@ -205,6 +208,7 @@ module entraAppReg 'modules/entra-app-registration.bicep' = {
     environment: environment
     containerAppFqdn: predictedFqdn
     userAssignedMiId: entraUserAssignedMiId
+    assignedGroupId: entraAssignedGroupId
     tags: commonTags
   }
 }
@@ -271,6 +275,21 @@ resource kvSecretsRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '4633458b-17de-408a-b874-0445c86b69e6') // Key Vault Secrets User
     principalType: 'ServicePrincipal'
   }
+}
+
+// ══════════════════════════════════════════════════════════════
+// 12. Persist Entra Client Secret in Key Vault
+// ══════════════════════════════════════════════════════════════
+
+resource entraClientSecretInKv 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
+  parent: kvResource
+  name: 'entra-client-secret'
+  properties: {
+    value: entraAppReg.outputs.clientSecret
+  }
+  dependsOn: [
+    keyVault
+  ]
 }
 
 // ══════════════════════════════════════════════════════════════

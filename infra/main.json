@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.41.2.15936",
-      "templateHash": "12148849987063228918"
+      "templateHash": "8447409702249073589"
     }
   },
   "parameters": {
@@ -92,6 +92,13 @@
         "description": "Resource ID of User-Assigned Managed Identity with Entra ID Application Administrator role."
       }
     },
+    "entraAssignedGroupId": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Object ID of an Entra ID group to assign to the Enterprise Application. Leave empty to skip."
+      }
+    },
     "tags": {
       "type": "object",
       "defaultValue": {},
@@ -145,6 +152,18 @@
       },
       "dependsOn": [
         "containerApp"
+      ]
+    },
+    "entraClientSecretInKv": {
+      "type": "Microsoft.KeyVault/vaults/secrets",
+      "apiVersion": "2023-07-01",
+      "name": "[format('{0}/{1}', variables('kvName'), 'entra-client-secret')]",
+      "properties": {
+        "value": "[listOutputsWithSecureValues('entraAppReg', '2025-04-01').clientSecret]"
+      },
+      "dependsOn": [
+        "entraAppReg",
+        "keyVault"
       ]
     },
     "logAnalytics": {
@@ -26071,6 +26090,9 @@
           "userAssignedMiId": {
             "value": "[parameters('entraUserAssignedMiId')]"
           },
+          "assignedGroupId": {
+            "value": "[parameters('entraAssignedGroupId')]"
+          },
           "tags": {
             "value": "[variables('commonTags')]"
           }
@@ -26083,7 +26105,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.41.2.15936",
-              "templateHash": "11371331557218855127"
+              "templateHash": "16650448685134628236"
             }
           },
           "parameters": {
@@ -26109,6 +26131,13 @@
               "type": "string",
               "metadata": {
                 "description": "Resource ID of a User-Assigned Managed Identity with Application Administrator role in Entra ID."
+              }
+            },
+            "assignedGroupId": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Object ID of an Entra ID group to assign to the Enterprise Application. Leave empty to skip."
               }
             },
             "tags": {
@@ -26148,9 +26177,13 @@
                   {
                     "name": "REDIRECT_URI",
                     "value": "[format('https://{0}/.auth/login/aad/callback', parameters('containerAppFqdn'))]"
+                  },
+                  {
+                    "name": "ASSIGNED_GROUP_ID",
+                    "value": "[parameters('assignedGroupId')]"
                   }
                 ],
-                "scriptContent": "      set -e\r\n\r\n      # Get tenant ID\r\n      TENANT_ID=$(az account show --query tenantId -o tsv)\r\n\r\n      # Check if app registration already exists\r\n      EXISTING_APP_ID=$(az ad app list --display-name \"$APP_DISPLAY_NAME\" --query \"[0].appId\" -o tsv 2>/dev/null || echo \"\")\r\n\r\n      if [ -n \"$EXISTING_APP_ID\" ] && [ \"$EXISTING_APP_ID\" != \"None\" ]; then\r\n        APP_ID=$EXISTING_APP_ID\r\n        echo \"App registration already exists: $APP_ID\"\r\n\r\n        # Update redirect URI\r\n        az ad app update --id \"$APP_ID\" --web-redirect-uris \"$REDIRECT_URI\"\r\n\r\n        # Rotate client secret\r\n        CLIENT_SECRET=$(az ad app credential reset --id \"$APP_ID\" --display-name \"OpenClaw-EasyAuth-Secret\" --query password -o tsv)\r\n      else\r\n        # Create new app registration\r\n        APP_ID=$(az ad app create \\\r\n          --display-name \"$APP_DISPLAY_NAME\" \\\r\n          --sign-in-audience AzureADMyOrg \\\r\n          --enable-id-token-issuance true \\\r\n          --web-redirect-uris \"$REDIRECT_URI\" \\\r\n          --query appId -o tsv)\r\n\r\n        echo \"Created app registration: $APP_ID\"\r\n\r\n        # Create client secret\r\n        CLIENT_SECRET=$(az ad app credential reset --id \"$APP_ID\" --display-name \"OpenClaw-EasyAuth-Secret\" --query password -o tsv)\r\n\r\n        # Create service principal\r\n        az ad sp create --id \"$APP_ID\" || true\r\n\r\n        # Wait for SP propagation\r\n        sleep 10\r\n\r\n        # Enable User Assignment Required\r\n        SP_OBJECT_ID=$(az ad sp show --id \"$APP_ID\" --query id -o tsv)\r\n        az ad sp update --id \"$SP_OBJECT_ID\" --set appRoleAssignmentRequired=true\r\n\r\n        echo \"Service principal created with User Assignment Required = true\"\r\n      fi\r\n\r\n      # Write outputs\r\n      echo \"{\\\"clientId\\\": \\\"$APP_ID\\\", \\\"clientSecret\\\": \\\"$CLIENT_SECRET\\\", \\\"tenantId\\\": \\\"$TENANT_ID\\\"}\" > $AZ_SCRIPTS_OUTPUT_DIRECTORY/result.json\r\n    "
+                "scriptContent": "      set -e\r\n\r\n      # Get tenant ID\r\n      TENANT_ID=$(az account show --query tenantId -o tsv)\r\n\r\n      # Check if app registration already exists\r\n      EXISTING_APP_ID=$(az ad app list --display-name \"$APP_DISPLAY_NAME\" --query \"[0].appId\" -o tsv 2>/dev/null || echo \"\")\r\n\r\n      if [ -n \"$EXISTING_APP_ID\" ] && [ \"$EXISTING_APP_ID\" != \"None\" ]; then\r\n        APP_ID=$EXISTING_APP_ID\r\n        echo \"App registration already exists: $APP_ID\"\r\n\r\n        # Update redirect URI\r\n        az ad app update --id \"$APP_ID\" --web-redirect-uris \"$REDIRECT_URI\"\r\n\r\n        # Rotate client secret (required — plaintext cannot be retrieved for existing secrets)\r\n        CLIENT_SECRET=$(az ad app credential reset --id \"$APP_ID\" --display-name \"OpenClaw-EasyAuth-Secret\" --query password -o tsv)\r\n\r\n        # Get SP object ID for group assignment\r\n        SP_OBJECT_ID=$(az ad sp show --id \"$APP_ID\" --query id -o tsv)\r\n      else\r\n        # Create new app registration\r\n        APP_ID=$(az ad app create \\\r\n          --display-name \"$APP_DISPLAY_NAME\" \\\r\n          --sign-in-audience AzureADMyOrg \\\r\n          --enable-id-token-issuance true \\\r\n          --web-redirect-uris \"$REDIRECT_URI\" \\\r\n          --query appId -o tsv)\r\n\r\n        echo \"Created app registration: $APP_ID\"\r\n\r\n        # Create client secret\r\n        CLIENT_SECRET=$(az ad app credential reset --id \"$APP_ID\" --display-name \"OpenClaw-EasyAuth-Secret\" --query password -o tsv)\r\n\r\n        # Create service principal\r\n        az ad sp create --id \"$APP_ID\" || true\r\n\r\n        # Poll for SP propagation (Entra ID replication can take 30+ seconds)\r\n        MAX_RETRIES=6\r\n        RETRY_COUNT=0\r\n        SP_OBJECT_ID=\"\"\r\n        while [ $RETRY_COUNT -lt $MAX_RETRIES ]; do\r\n          SP_OBJECT_ID=$(az ad sp show --id \"$APP_ID\" --query id -o tsv 2>/dev/null || echo \"\")\r\n          if [ -n \"$SP_OBJECT_ID\" ] && [ \"$SP_OBJECT_ID\" != \"None\" ]; then\r\n            echo \"Service principal found: $SP_OBJECT_ID\"\r\n            break\r\n          fi\r\n          RETRY_COUNT=$((RETRY_COUNT + 1))\r\n          echo \"Waiting for SP propagation (attempt $RETRY_COUNT/$MAX_RETRIES)...\"\r\n          sleep 10\r\n        done\r\n\r\n        if [ -z \"$SP_OBJECT_ID\" ] || [ \"$SP_OBJECT_ID\" = \"None\" ]; then\r\n          echo \"ERROR: Service principal not found after $MAX_RETRIES attempts\"\r\n          exit 1\r\n        fi\r\n\r\n        # Enable User Assignment Required\r\n        az ad sp update --id \"$SP_OBJECT_ID\" --set appRoleAssignmentRequired=true\r\n\r\n        echo \"Service principal created with User Assignment Required = true\"\r\n      fi\r\n\r\n      # Assign group to Enterprise Application if specified\r\n      if [ -n \"$ASSIGNED_GROUP_ID\" ]; then\r\n        echo \"Assigning group $ASSIGNED_GROUP_ID to enterprise application...\"\r\n        az rest --method POST \\\r\n          --uri \"https://graph.microsoft.com/v1.0/servicePrincipals/$SP_OBJECT_ID/appRoleAssignedTo\" \\\r\n          --headers \"Content-Type=application/json\" \\\r\n          --body \"{\\\"principalId\\\": \\\"$ASSIGNED_GROUP_ID\\\", \\\"resourceId\\\": \\\"$SP_OBJECT_ID\\\", \\\"appRoleId\\\": \\\"00000000-0000-0000-0000-000000000000\\\"}\" \\\r\n          2>/dev/null || echo \"Group assignment may already exist, continuing...\"\r\n        echo \"Group $ASSIGNED_GROUP_ID assigned to enterprise application\"\r\n      fi\r\n\r\n      # Write outputs\r\n      echo \"{\\\"clientId\\\": \\\"$APP_ID\\\", \\\"clientSecret\\\": \\\"$CLIENT_SECRET\\\", \\\"tenantId\\\": \\\"$TENANT_ID\\\"}\" > $AZ_SCRIPTS_OUTPUT_DIRECTORY/result.json\r\n    "
               }
             }
           },
