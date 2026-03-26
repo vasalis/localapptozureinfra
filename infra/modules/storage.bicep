@@ -20,10 +20,13 @@ param subnetPeId string
 @description('Private DNS Zone resource ID for Storage Files.')
 param privateDnsZoneId string
 
+@description('Unique suffix for globally unique resource names.')
+param uniqueSuffix string
+
 @description('Tags to apply to all resources.')
 param tags object
 
-var storageAccountName = 'stopenclaw${environment}'
+var storageAccountName = 'stopenclaw${environment}${uniqueSuffix}'
 var fileShareName = 'openclaw-data'
 
 module storageAccount 'br/public:avm/res/storage/storage-account:0.32.0' = {

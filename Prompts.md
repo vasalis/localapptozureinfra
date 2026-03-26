@@ -77,3 +77,8 @@ Please check if there is anything missing for a fully automated deployment, and 
 Before implementing the changes describe how you are going to handle the App Registration creation in relation to the things missing.
 
 -> yes, go ahead and implement it.
+
+## Deploy Manually
+
+Lets try to deploy the infrastructure from my pc, please use the terminal to follow the suggested workflow.
+I will login in Azure you, ask me in case you would like me to do some actions on your behalf.

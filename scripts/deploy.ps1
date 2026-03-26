@@ -146,29 +146,56 @@ $deployOutput = az deployment group create `
     --name $deploymentName `
     --output json 2>&1
 
-if ($LASTEXITCODE -ne 0) {
-    Write-Host $deployOutput -ForegroundColor Red
-    Write-Error "Deployment failed. See errors above."
+# On a fresh deployment, the Container App initial revision may fail because:
+#   - The container image doesn't exist in ACR yet
+#   - The AcrPull role hasn't propagated yet
+# We tolerate a partial failure here and fix it in subsequent steps.
+$deploySuccess = ($LASTEXITCODE -eq 0)
+$deployment = $null
+$outputs = $null
+
+if ($deploySuccess) {
+    $deployment = $deployOutput | ConvertFrom-Json
+    $outputs = $deployment.properties.outputs
+    Write-Host "`n=== Deployment Succeeded ===" -ForegroundColor Green
+} else {
+    # Try to get outputs from the partially-completed deployment
+    Write-Host "`n  Deployment reported errors (may be expected on first run)." -ForegroundColor Yellow
+    $deployShow = az deployment group show `
+        --resource-group $ResourceGroupName `
+        --name $deploymentName `
+        --output json 2>$null
+    if ($deployShow) {
+        $deployment = $deployShow | ConvertFrom-Json
+        $outputs = $deployment.properties.outputs
+    }
 }
 
-$deployment = $deployOutput | ConvertFrom-Json
-$outputs = $deployment.properties.outputs
-
-Write-Host "`n=== Deployment Succeeded ===" -ForegroundColor Green
-Write-Host "  Container App:  https://$($outputs.containerAppFqdn.value)"
-Write-Host "  ACR:            $($outputs.containerRegistryLoginServer.value)"
-Write-Host "  Key Vault:      $($outputs.keyVaultName.value)"
-Write-Host "  Entra Client:   $($outputs.entraAppClientId.value)"
+if ($outputs) {
+    Write-Host "  Container App:  https://$($outputs.containerAppFqdn.value)"
+    Write-Host "  ACR:            $($outputs.containerRegistryLoginServer.value)"
+    Write-Host "  Key Vault:      $($outputs.keyVaultName.value)"
+    Write-Host "  Entra Client:   $($outputs.entraAppClientId.value)"
+} else {
+    Write-Host "  No deployment outputs available (expected on first run when CA image is missing)." -ForegroundColor Yellow
+    Write-Host "  Will resolve resource names from the resource group." -ForegroundColor Yellow
+}
 
 # ══════════════════════════════════════════════════════
 # 4. Container Image Import
 # ══════════════════════════════════════════════════════
 
+# Discover resource names: from outputs if available, otherwise query the RG
+$acrName = if ($outputs) { $outputs.containerRegistryName.value } else {
+    (az acr list -g $ResourceGroupName --query "[0].name" -o tsv 2>$null)
+}
+$containerAppName = if ($outputs) { $outputs.containerAppName.value } else {
+    "ca-openclaw-$Environment"
+}
+
 if (-not $SkipImageImport -and $SourceImage) {
     Write-Host "`n=== Importing Container Image ===" -ForegroundColor Cyan
 
-    $acrName = $outputs.containerRegistryName.value
-    # Extract tag from source image, default to 'latest'
     if ($SourceImage -match ':([^:]+)$') {
         $imageTag = $Matches[1]
     } else {
@@ -192,16 +219,148 @@ if (-not $SkipImageImport -and $SourceImage) {
     }
 } elseif (-not $SkipImageImport -and -not $SourceImage) {
     Write-Host "`n=== Skipping Image Import ===" -ForegroundColor Yellow
-    Write-Host "  No -SourceImage provided. Import manually:"
-    Write-Host "  az acr import --name $($outputs.containerRegistryName.value) --source <source-image> --image openclaw:<tag>"
+    Write-Host "  No -SourceImage provided. Import manually or specify -SourceImage."
 }
 
 # ══════════════════════════════════════════════════════
-# 5. Summary
+# 5. Re-deploy if first deployment failed (image was missing)
 # ══════════════════════════════════════════════════════
 
+if (-not $deploySuccess) {
+    Write-Host "`n=== Re-deploying (image now available in ACR) ===" -ForegroundColor Cyan
+    $deploymentName2 = "openclaw-$Environment-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+
+    $deployOutput2 = az deployment group create `
+        --resource-group $ResourceGroupName `
+        --template-file $TemplateFile `
+        --parameters $ParameterFile `
+        --name $deploymentName2 `
+        --output json 2>&1
+
+    if ($LASTEXITCODE -eq 0) {
+        $deployment = $deployOutput2 | ConvertFrom-Json
+        $outputs = $deployment.properties.outputs
+        Write-Host "  Re-deployment succeeded." -ForegroundColor Green
+    } else {
+        Write-Host "  Re-deployment also failed. Checking details..." -ForegroundColor Yellow
+        $deployShow2 = az deployment group show `
+            --resource-group $ResourceGroupName `
+            --name $deploymentName2 `
+            --output json 2>$null
+        if ($deployShow2) {
+            $deployment = $deployShow2 | ConvertFrom-Json
+            $outputs = $deployment.properties.outputs
+        }
+    }
+}
+
+# ══════════════════════════════════════════════════════
+# 6. Ensure AcrPull Role + Verify Container App Health
+# ══════════════════════════════════════════════════════
+
+Write-Host "`n=== Ensuring Container App Health ===" -ForegroundColor Cyan
+
+# Re-discover container app name from outputs or convention
+if ($outputs) {
+    $containerAppName = $outputs.containerAppName.value
+}
+
+# Get the Container App's system MI principal ID
+$caPrincipalId = (az containerapp show `
+    -g $ResourceGroupName -n $containerAppName `
+    --query "identity.principalId" -o tsv 2>$null)
+
+if ($caPrincipalId) {
+    $acrId = (az acr show -n $acrName -g $ResourceGroupName --query "id" -o tsv 2>$null)
+
+    # Ensure AcrPull role (idempotent — ignores 'already exists' error)
+    az role assignment create `
+        --assignee-object-id $caPrincipalId `
+        --assignee-principal-type ServicePrincipal `
+        --role AcrPull `
+        --scope $acrId 2>$null
+    Write-Host "  AcrPull role ensured for Container App MI." -ForegroundColor Green
+} else {
+    Write-Warning "  Container App not found or has no identity. Skipping AcrPull role."
+}
+
+# Get current revision health
+$revisionName = (az containerapp show `
+    -g $ResourceGroupName -n $containerAppName `
+    --query "properties.latestRevisionName" -o tsv 2>$null)
+
+$revisionHealth = (az containerapp revision show `
+    -g $ResourceGroupName -n $containerAppName `
+    --revision $revisionName `
+    --query "properties.healthState" -o tsv 2>$null)
+
+if ($revisionHealth -ne 'Healthy') {
+    Write-Host "  Current revision is '$revisionHealth'. Restarting..." -ForegroundColor Yellow
+
+    # Deactivate any old unhealthy revisions
+    $revisions = az containerapp revision list `
+        -g $ResourceGroupName -n $containerAppName `
+        --query "[?properties.healthState!='Healthy'].name" -o tsv 2>$null
+    foreach ($rev in $revisions) {
+        if ($rev) {
+            az containerapp revision deactivate `
+                -g $ResourceGroupName -n $containerAppName `
+                --revision $rev 2>$null
+        }
+    }
+
+    # Trigger a new revision
+    az containerapp update `
+        -g $ResourceGroupName -n $containerAppName `
+        --set-env-vars "DEPLOY_TIMESTAMP=$(Get-Date -Format 'yyyyMMddHHmmss')" `
+        --output none 2>&1
+
+    Write-Host "  Waiting for new revision to become healthy..." -ForegroundColor Yellow
+    $maxRetries = 24  # 24 x 10s = 4 minutes
+    $retry = 0
+    $healthy = $false
+
+    while ($retry -lt $maxRetries) {
+        Start-Sleep 10
+        $retry++
+
+        $latestRev = (az containerapp show `
+            -g $ResourceGroupName -n $containerAppName `
+            --query "properties.latestRevisionName" -o tsv 2>$null)
+
+        $health = (az containerapp revision show `
+            -g $ResourceGroupName -n $containerAppName `
+            --revision $latestRev `
+            --query "properties.healthState" -o tsv 2>$null)
+
+        Write-Host "  [$retry/$maxRetries] Revision $latestRev health: $health" -ForegroundColor Gray
+
+        if ($health -eq 'Healthy') {
+            $healthy = $true
+            break
+        }
+    }
+
+    if ($healthy) {
+        Write-Host "  Container App is healthy!" -ForegroundColor Green
+    } else {
+        Write-Warning "  Container App did not become healthy within the timeout. Check logs manually."
+    }
+} else {
+    Write-Host "  Container App is already healthy." -ForegroundColor Green
+}
+
+# ══════════════════════════════════════════════════════
+# 7. Summary
+# ══════════════════════════════════════════════════════
+
+$appUrl = if ($outputs) { "https://$($outputs.containerAppFqdn.value)" } else {
+    $fqdn = (az containerapp show -g $ResourceGroupName -n $containerAppName --query "properties.configuration.ingress.fqdn" -o tsv 2>$null)
+    if ($fqdn) { "https://$fqdn" } else { "(unknown)" }
+}
+
 Write-Host "`n=== Deployment Complete ===" -ForegroundColor Green
-Write-Host "  App URL: https://$($outputs.containerAppFqdn.value)"
+Write-Host "  App URL: $appUrl"
 Write-Host ""
 Write-Host "Remaining steps:" -ForegroundColor Yellow
 Write-Host "  1. Assign users/groups: Entra Admin Center -> Enterprise Apps -> OpenClaw-$Environment -> Users and groups"

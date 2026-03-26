@@ -11,10 +11,13 @@ param environment string
 @description('ACR SKU (Basic for dev, Standard for prod).')
 param skuName string
 
+@description('Unique suffix for globally unique resource names.')
+param uniqueSuffix string
+
 @description('Tags to apply to all resources.')
 param tags object
 
-var registryName = 'acropenclaw${environment}'
+var registryName = 'acropenclaw${environment}${uniqueSuffix}'
 
 module registry 'br/public:avm/res/container-registry/registry:0.12.0' = {
   name: 'deploy-${registryName}'

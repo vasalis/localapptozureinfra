@@ -69,6 +69,9 @@ var commonTags = union(tags, {
   managedBy: 'bicep'
 })
 
+// Short suffix for globally unique resource names (storage, KV, ACR)
+var uniqueSuffix = substring(uniqueString(resourceGroup().id, subscription().subscriptionId), 0, 5)
+
 // Generate a deterministic gateway token (stored in KV and passed to Container App)
 var gatewayTokenValue = uniqueString(resourceGroup().id, 'openclaw-gateway-token', environment)
 
@@ -134,6 +137,7 @@ module keyVault 'modules/key-vault.bicep' = {
   params: {
     location: location
     environment: environment
+    uniqueSuffix: uniqueSuffix
     subnetPeId: vnet.outputs.subnetPeId
     privateDnsZoneId: dnsZones.outputs.keyVaultDnsZoneId
     enablePurgeProtection: enablePurgeProtection
@@ -151,6 +155,7 @@ module storage 'modules/storage.bicep' = {
   params: {
     location: location
     environment: environment
+    uniqueSuffix: uniqueSuffix
     skuName: storageSkuName
     fileShareQuotaGb: fileShareQuotaGb
     subnetPeId: vnet.outputs.subnetPeId
@@ -168,6 +173,7 @@ module acr 'modules/container-registry.bicep' = {
   params: {
     location: location
     environment: environment
+    uniqueSuffix: uniqueSuffix
     skuName: acrSkuName
     tags: commonTags
   }
@@ -229,7 +235,6 @@ module containerApp 'modules/container-app.bicep' = {
     containerMemory: containerMemory
     minReplicas: minReplicas
     maxReplicas: maxReplicas
-    gatewayToken: gatewayTokenValue
     entraClientId: entraAppReg.outputs.clientId
     entraClientSecret: entraAppReg.outputs.clientSecret
     tenantId: entraAppReg.outputs.tenantId
@@ -241,9 +246,9 @@ module containerApp 'modules/container-app.bicep' = {
 // 11. Role Assignments
 // ══════════════════════════════════════════════════════════════
 
-// Deterministic resource names matching the naming convention in child modules
-var acrName = 'acropenclaw${environment}'
-var kvName = 'kv-openclaw-${environment}'
+// Compute resource names (must match child modules for existing resource references)
+var acrName = 'acropenclaw${environment}${uniqueSuffix}'
+var kvName = 'kv-openclaw-${environment}-${uniqueSuffix}'
 
 // Reference existing ACR for scoping role assignment
 resource acrResource 'Microsoft.ContainerRegistry/registries@2023-07-01' existing = {

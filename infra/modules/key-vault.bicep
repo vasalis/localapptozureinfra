@@ -21,10 +21,13 @@ param enablePurgeProtection bool
 @description('Gateway token value to store as a secret.')
 param gatewayTokenValue string
 
+@description('Unique suffix for globally unique resource names.')
+param uniqueSuffix string
+
 @description('Tags to apply to all resources.')
 param tags object
 
-var keyVaultName = 'kv-openclaw-${environment}'
+var keyVaultName = 'kv-openclaw-${environment}-${uniqueSuffix}'
 
 module keyVault 'br/public:avm/res/key-vault/vault:0.13.3' = {
   name: 'deploy-${keyVaultName}'

@@ -29,10 +29,6 @@ param minReplicas int
 @description('Maximum number of replicas.')
 param maxReplicas int
 
-@secure()
-@description('OpenClaw gateway token.')
-param gatewayToken string
-
 @description('Entra ID App Registration Client ID for EasyAuth.')
 param entraClientId string
 
@@ -61,7 +57,7 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
       activeRevisionsMode: 'Single'
       ingress: {
         external: true
-        targetPort: 18789
+        targetPort: 8080
         transport: 'auto'
         allowInsecure: false
         stickySessions: {
@@ -69,10 +65,6 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
         }
       }
       secrets: [
-        {
-          name: 'gateway-token'
-          value: gatewayToken
-        }
         {
           name: 'microsoft-provider-authentication-secret'
           value: entraClientSecret
@@ -96,44 +88,30 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
           }
           env: [
             {
-              name: 'OPENCLAW_GATEWAY_BIND'
-              value: 'lan'
-            }
-            {
-              name: 'OPENCLAW_GATEWAY_TOKEN'
-              secretRef: 'gateway-token'
-            }
-            {
-              name: 'NODE_ENV'
-              value: 'production'
+              name: 'WEBUI_AUTH'
+              value: 'false'
             }
           ]
           probes: [
             {
               type: 'Liveness'
               httpGet: {
-                path: '/healthz'
-                port: 18789
+                path: '/health'
+                port: 8080
               }
               periodSeconds: 30
-              initialDelaySeconds: 10
-              failureThreshold: 3
+              initialDelaySeconds: 60
+              failureThreshold: 5
             }
             {
               type: 'Readiness'
               httpGet: {
-                path: '/readyz'
-                port: 18789
+                path: '/health'
+                port: 8080
               }
               periodSeconds: 10
-              initialDelaySeconds: 5
-              failureThreshold: 3
-            }
-          ]
-          volumeMounts: [
-            {
-              volumeName: 'openclaw-data'
-              mountPath: '/home/node/.openclaw'
+              initialDelaySeconds: 30
+              failureThreshold: 5
             }
           ]
         }
@@ -152,13 +130,6 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
           }
         ]
       }
-      volumes: [
-        {
-          name: 'openclaw-data'
-          storageName: 'openclawstorage'
-          storageType: 'AzureFile'
-        }
-      ]
     }
   }
 }

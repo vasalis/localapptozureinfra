@@ -5,8 +5,8 @@ using '../../main.bicep'
 param environment = 'dev'
 param location = 'westeurope'
 param openClawImageTag = 'latest'
-param containerCpu = '0.5'
-param containerMemory = '1Gi'
+param containerCpu = '1'
+param containerMemory = '2Gi'
 param minReplicas = 1
 param maxReplicas = 1
 param fileShareQuotaGb = 5

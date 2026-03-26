@@ -24,6 +24,9 @@ param userAssignedMiId string
 @description('Object ID of an Entra ID group to assign to the Enterprise Application. Leave empty to skip.')
 param assignedGroupId string = ''
 
+@description('Force re-execution of the deployment script.')
+param forceUpdateTag string = utcNow()
+
 @description('Tags to apply to all resources.')
 param tags object
 
@@ -44,7 +47,8 @@ resource entraSetupScript 'Microsoft.Resources/deploymentScripts@2023-08-01' = {
     azCliVersion: '2.60.0'
     retentionInterval: 'P1D'
     timeout: 'PT10M'
-    cleanupPreference: 'OnSuccess'
+    cleanupPreference: 'Always'
+    forceUpdateTag: forceUpdateTag
     environmentVariables: [
       {
         name: 'APP_DISPLAY_NAME'
@@ -64,6 +68,7 @@ resource entraSetupScript 'Microsoft.Resources/deploymentScripts@2023-08-01' = {
 
       # Get tenant ID
       TENANT_ID=$(az account show --query tenantId -o tsv)
+      echo "Tenant ID: $TENANT_ID"
 
       # Check if app registration already exists
       EXISTING_APP_ID=$(az ad app list --display-name "$APP_DISPLAY_NAME" --query "[0].appId" -o tsv 2>/dev/null || echo "")
@@ -72,11 +77,23 @@ resource entraSetupScript 'Microsoft.Resources/deploymentScripts@2023-08-01' = {
         APP_ID=$EXISTING_APP_ID
         echo "App registration already exists: $APP_ID"
 
-        # Update redirect URI
-        az ad app update --id "$APP_ID" --web-redirect-uris "$REDIRECT_URI"
+        # Update redirect URI via Graph API (more reliable across CLI versions)
+        echo "Updating redirect URI..."
+        az rest --method PATCH \
+          --uri "https://graph.microsoft.com/v1.0/applications(appId='$APP_ID')" \
+          --headers "Content-Type=application/json" \
+          --body "{\"web\":{\"redirectUris\":[\"$REDIRECT_URI\"]}}" \
+          --output none
+        echo "Redirect URI updated."
 
-        # Rotate client secret (required — plaintext cannot be retrieved for existing secrets)
-        CLIENT_SECRET=$(az ad app credential reset --id "$APP_ID" --display-name "OpenClaw-EasyAuth-Secret" --query password -o tsv)
+        # Create new client secret via Graph API
+        echo "Creating new client secret..."
+        SECRET_RESPONSE=$(az rest --method POST \
+          --uri "https://graph.microsoft.com/v1.0/applications(appId='$APP_ID')/addPassword" \
+          --headers "Content-Type=application/json" \
+          --body "{\"passwordCredential\":{\"displayName\":\"OpenClaw-EasyAuth-Secret\"}}")
+        CLIENT_SECRET=$(echo "$SECRET_RESPONSE" | jq -r '.secretText')
+        echo "Client secret created."
 
         # Get SP object ID for group assignment
         SP_OBJECT_ID=$(az ad sp show --id "$APP_ID" --query id -o tsv)
@@ -91,8 +108,14 @@ resource entraSetupScript 'Microsoft.Resources/deploymentScripts@2023-08-01' = {
 
         echo "Created app registration: $APP_ID"
 
-        # Create client secret
-        CLIENT_SECRET=$(az ad app credential reset --id "$APP_ID" --display-name "OpenClaw-EasyAuth-Secret" --query password -o tsv)
+        # Create client secret via Graph API
+        echo "Creating client secret..."
+        SECRET_RESPONSE=$(az rest --method POST \
+          --uri "https://graph.microsoft.com/v1.0/applications(appId='$APP_ID')/addPassword" \
+          --headers "Content-Type=application/json" \
+          --body "{\"passwordCredential\":{\"displayName\":\"OpenClaw-EasyAuth-Secret\"}}")
+        CLIENT_SECRET=$(echo "$SECRET_RESPONSE" | jq -r '.secretText')
+        echo "Client secret created."
 
         # Create service principal
         az ad sp create --id "$APP_ID" || true
@@ -135,7 +158,14 @@ resource entraSetupScript 'Microsoft.Resources/deploymentScripts@2023-08-01' = {
       fi
 
       # Write outputs
-      echo "{\"clientId\": \"$APP_ID\", \"clientSecret\": \"$CLIENT_SECRET\", \"tenantId\": \"$TENANT_ID\"}" > $AZ_SCRIPTS_OUTPUT_DIRECTORY/result.json
+      echo "Writing outputs to $AZ_SCRIPTS_OUTPUT_PATH"
+      jq -n \
+        --arg clientId "$APP_ID" \
+        --arg clientSecret "$CLIENT_SECRET" \
+        --arg tenantId "$TENANT_ID" \
+        '{clientId: $clientId, clientSecret: $clientSecret, tenantId: $tenantId}' \
+        > "$AZ_SCRIPTS_OUTPUT_PATH"
+      echo "Done."
     '''
   }
 }
