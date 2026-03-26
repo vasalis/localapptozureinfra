@@ -82,3 +82,11 @@ Before implementing the changes describe how you are going to handle the App Reg
 
 Lets try to deploy the infrastructure from my pc, please use the terminal to follow the suggested workflow.
 I will login in Azure you, ask me in case you would like me to do some actions on your behalf.
+
+## Wrong Application, OpenWebUI vs OpenClaw.
+
+I can see that the application that is being deployed is OpenWebUI and not OpenClaw (https://github.com/openclaw/openclaw).
+Please do the following:
+
+1. Review git history and figure out where the glitch took place.
+2. The implementation is using as an argument the public docker image to be used, right? If I just change the url of the docker image will everything work? if so, please propose the command.

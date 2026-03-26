@@ -1,15 +1,17 @@
-# Open WebUI on Azure Container Apps
+# OpenClaw on Azure Container Apps
 
-Deploy [Open WebUI](https://github.com/open-webui/open-webui) on Azure Container Apps with Entra ID authentication, private networking, and Infrastructure as Code (Bicep).
+Deploy [OpenClaw](https://github.com/openclaw/openclaw) on Azure Container Apps with Entra ID authentication, private networking, and Infrastructure as Code (Bicep).
+
+The same infrastructure can also run [Open WebUI](https://github.com/open-webui/open-webui) — just pass a different `-SourceImage` value at deploy time.
 
 ## What This Deploys
 
 | Resource | Purpose |
 |---|---|
 | Virtual Network | Private networking with subnets for Container Apps and Private Endpoints |
-| Container Apps Environment | Managed hosting platform for the Open WebUI container |
-| Container App | Runs the Open WebUI image with EasyAuth (Entra ID) |
-| Azure Container Registry | Stores the Open WebUI container image |
+| Container Apps Environment | Managed hosting platform for the container |
+| Container App | Runs the container image with EasyAuth (Entra ID) |
+| Azure Container Registry | Stores the container image |
 | Key Vault | Stores the Entra app client secret and provider API keys |
 | Storage Account | File share (available for future use) |
 | Log Analytics + App Insights | Monitoring and diagnostics |
@@ -54,8 +56,14 @@ param entraUserAssignedMiId = '<REPLACE-WITH-USER-ASSIGNED-MI-RESOURCE-ID>'
 
 ### Step 3 — Deploy
 
+**OpenClaw (default):**
 ```powershell
-.\scripts\deploy.ps1 -Environment dev -SourceImage "ghcr.io/open-webui/open-webui:latest"
+.\scripts\deploy.ps1 -Environment dev -SourceImage "ghcr.io/openclaw/openclaw:latest"
+```
+
+**Open WebUI (alternative):**
+```powershell
+.\scripts\deploy.ps1 -Environment dev -SourceImage "ghcr.io/open-webui/open-webui:latest" -ResourceGroupName "rg-openwebui-dev"
 ```
 
 The script runs a clean two-phase deployment:
@@ -82,7 +90,7 @@ After deployment, you must grant users access to the app:
 
 ### Step 5 — Open the App
 
-Navigate to the Container App URL printed at the end of the deployment. You'll be redirected to Microsoft login, and after sign-in, Open WebUI loads.
+Navigate to the Container App URL printed at the end of the deployment. You'll be redirected to Microsoft login, and after sign-in, the app loads.
 
 ## Project Structure
 
@@ -104,8 +112,8 @@ docs/
 
 ## Known Limitations
 
-- **Data persistence:** Open WebUI uses SQLite on ephemeral container storage. Data is lost on container restart. For production, configure PostgreSQL via Open WebUI's `DATABASE_URL` environment variable.
-- **LLM provider:** Open WebUI needs an LLM backend (OpenAI, Anthropic, Ollama, etc.) configured after deployment through its admin UI.
+- **Data persistence:** The app uses SQLite on ephemeral container storage by default. Data is lost on container restart. For production, configure a persistent database via the app's `DATABASE_URL` environment variable.
+- **LLM provider:** An LLM backend (OpenAI, Anthropic, Ollama, etc.) must be configured after deployment through the app's admin UI.
 
 ---
 

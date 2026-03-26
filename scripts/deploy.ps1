@@ -24,18 +24,28 @@
     Azure region. Default: westeurope
 
 .PARAMETER SourceImage
-    Source container image to import into ACR (e.g. ghcr.io/open-webui/open-webui:latest).
+    Source container image to import into ACR (e.g. ghcr.io/openclaw/openclaw:latest).
     Required on first deployment. If omitted, image import is skipped (assumes image already in ACR).
 
 .EXAMPLE
-    # First deployment (must include -SourceImage)
-    .\deploy.ps1 -Environment dev -SourceImage "ghcr.io/open-webui/open-webui:latest"
+    # ── OpenClaw ──────────────────────────────────────────────────────────────
 
-    # Subsequent deployments (image already in ACR)
-    .\deploy.ps1 -Environment dev
+    # First deployment — OpenClaw (North Europe, custom RG)
+    .\deploy.ps1 -Environment dev -SourceImage "ghcr.io/openclaw/openclaw:latest" -Location northeurope -ResourceGroupName "rg-openclaw-dev"
 
-    # Update image on existing deployment
-    .\deploy.ps1 -Environment dev -SourceImage "ghcr.io/open-webui/open-webui:0.6.0"
+    # Subsequent deployments — infrastructure already exists, image already in ACR
+    .\deploy.ps1 -Environment dev -ResourceGroupName "rg-openclaw-dev"
+
+    # Update to a specific OpenClaw release
+    .\deploy.ps1 -Environment dev -SourceImage "ghcr.io/openclaw/openclaw:2026.3.23" -ResourceGroupName "rg-openclaw-dev"
+
+    # ── OpenWebUI (alternative) ────────────────────────────────────────────────
+
+    # First deployment — OpenWebUI
+    .\deploy.ps1 -Environment dev -SourceImage "ghcr.io/open-webui/open-webui:latest" -Location northeurope -ResourceGroupName "rg-openwebui-dev"
+
+    # Update to a specific OpenWebUI release
+    .\deploy.ps1 -Environment dev -SourceImage "ghcr.io/open-webui/open-webui:0.6.0" -ResourceGroupName "rg-openwebui-dev"
 #>
 
 param(
@@ -56,7 +66,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 if (-not $ResourceGroupName) {
-    $ResourceGroupName = "rg-openwebui-$Environment"
+    $ResourceGroupName = "rg-openclaw-$Environment"
 }
 $FoundationTemplate = Join-Path $PSScriptRoot '..\infra\main.bicep'
 $AppTemplate = Join-Path $PSScriptRoot '..\infra\app.bicep'
