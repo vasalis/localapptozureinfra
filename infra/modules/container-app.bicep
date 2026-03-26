@@ -42,6 +42,9 @@ param tenantId string
 @description('Tags to apply to all resources.')
 param tags object
 
+@description('Resource ID of the user-assigned managed identity for ACR pull.')
+param containerAppMiId string
+
 var containerAppName = 'ca-openclaw-${environment}'
 
 resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
@@ -49,7 +52,10 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
   location: location
   tags: tags
   identity: {
-    type: 'SystemAssigned'
+    type: 'SystemAssigned, UserAssigned'
+    userAssignedIdentities: {
+      '${containerAppMiId}': {}
+    }
   }
   properties: {
     managedEnvironmentId: environmentId
@@ -73,7 +79,7 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
       registries: [
         {
           server: registryLoginServer
-          identity: 'system'
+          identity: containerAppMiId
         }
       ]
     }

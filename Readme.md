@@ -58,13 +58,18 @@ param entraUserAssignedMiId = '<REPLACE-WITH-USER-ASSIGNED-MI-RESOURCE-ID>'
 .\scripts\deploy.ps1 -Environment dev -SourceImage "ghcr.io/open-webui/open-webui:latest"
 ```
 
-The script handles everything automatically:
-1. Creates the resource group
-2. Deploys all infrastructure via Bicep
-3. Imports the container image into ACR
-4. Assigns the AcrPull role to the Container App's managed identity
-5. Re-deploys to ensure the Container App picks up the image
-6. Verifies the app is healthy
+The script runs a clean two-phase deployment:
+
+1. **Phase 1 (Foundation):** Deploys VNet, ACR, Key Vault, Storage, Container Apps Environment, Entra App Registration, DNS zones, and monitoring
+2. **Imports** the container image into ACR
+3. **Phase 2 (Application):** Deploys the Container App with EasyAuth and role assignments (AcrPull, Key Vault Secrets User)
+4. **Verifies** the Container App is healthy
+
+This avoids the chicken-and-egg problem — ACR exists before the image is imported, and the image exists before the Container App is created.
+
+Optional parameters:
+- `-Location northeurope` — Override the Azure region
+- `-ResourceGroupName "my-custom-rg"` — Override the default resource group name
 
 ### Step 4 — Assign Users
 
@@ -83,14 +88,15 @@ Navigate to the Container App URL printed at the end of the deployment. You'll b
 
 ```
 infra/
-  main.bicep                 # Root orchestrator (12 deployment steps)
+  main.bicep                 # Foundation infrastructure (VNet, ACR, KV, CAE, Entra, etc.)
+  app.bicep                  # Application deployment (Container App + role assignments)
   environments/
     dev/dev.bicepparam        # Dev environment parameters
     prod/prod.bicepparam      # Prod environment parameters
   modules/                    # One Bicep module per resource type
 scripts/
   bootstrap.ps1               # One-time MI + Entra role setup
-  deploy.ps1                  # Full deployment orchestration
+  deploy.ps1                  # Two-phase deployment orchestration
 docs/
   architecture/               # Architecture docs, diagrams, WAF assessment
   decisions/                  # Architecture Decision Records
@@ -99,7 +105,6 @@ docs/
 ## Known Limitations
 
 - **Data persistence:** Open WebUI uses SQLite on ephemeral container storage. Data is lost on container restart. For production, configure PostgreSQL via Open WebUI's `DATABASE_URL` environment variable.
-- **Chicken-and-egg:** The first deployment requires two Bicep runs — the container image can't be in ACR until ACR exists, but the Container App expects the image at creation time. The deploy script handles this automatically.
 - **LLM provider:** Open WebUI needs an LLM backend (OpenAI, Anthropic, Ollama, etc.) configured after deployment through its admin UI.
 
 ---

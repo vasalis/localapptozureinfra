@@ -3,12 +3,7 @@ using '../../main.bicep'
 // ── Dev environment overrides ──
 
 param environment = 'dev'
-param location = 'westeurope'
-param openClawImageTag = 'latest'
-param containerCpu = '1'
-param containerMemory = '2Gi'
-param minReplicas = 1
-param maxReplicas = 1
+param location = 'northeurope'
 param fileShareQuotaGb = 5
 param logRetentionDays = 30
 param storageSkuName = 'Standard_LRS'

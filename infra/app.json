@@ -1,0 +1,462 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "_generator": {
+      "name": "bicep",
+      "version": "0.41.2.15936",
+      "templateHash": "10039662886528143490"
+    }
+  },
+  "parameters": {
+    "environment": {
+      "type": "string",
+      "allowedValues": [
+        "dev",
+        "prod"
+      ],
+      "metadata": {
+        "description": "Environment name (dev/prod)."
+      }
+    },
+    "location": {
+      "type": "string",
+      "defaultValue": "[resourceGroup().location]",
+      "metadata": {
+        "description": "Azure region."
+      }
+    },
+    "containerAppEnvironmentId": {
+      "type": "string",
+      "metadata": {
+        "description": "Container Apps Environment resource ID."
+      }
+    },
+    "registryLoginServer": {
+      "type": "string",
+      "metadata": {
+        "description": "ACR login server (e.g. acropenclawdev12345.azurecr.io)."
+      }
+    },
+    "containerAppMiId": {
+      "type": "string",
+      "metadata": {
+        "description": "Resource ID of the user-assigned managed identity for ACR pull (pre-assigned AcrPull in foundation)."
+      }
+    },
+    "kvName": {
+      "type": "string",
+      "metadata": {
+        "description": "Key Vault resource name (e.g. kv-openclaw-dev-12345)."
+      }
+    },
+    "entraClientId": {
+      "type": "string",
+      "metadata": {
+        "description": "Entra ID App Registration Client ID."
+      }
+    },
+    "imageTag": {
+      "type": "string",
+      "defaultValue": "latest",
+      "metadata": {
+        "description": "Container image tag in ACR."
+      }
+    },
+    "containerCpu": {
+      "type": "string",
+      "defaultValue": "1",
+      "metadata": {
+        "description": "Container CPU cores (e.g. 0.5, 1.0)."
+      }
+    },
+    "containerMemory": {
+      "type": "string",
+      "defaultValue": "2Gi",
+      "metadata": {
+        "description": "Container memory (e.g. 1Gi, 2Gi)."
+      }
+    },
+    "minReplicas": {
+      "type": "int",
+      "defaultValue": 1,
+      "metadata": {
+        "description": "Minimum container replicas."
+      }
+    },
+    "maxReplicas": {
+      "type": "int",
+      "defaultValue": 1,
+      "metadata": {
+        "description": "Maximum container replicas."
+      }
+    },
+    "tags": {
+      "type": "object",
+      "defaultValue": {},
+      "metadata": {
+        "description": "Resource tags."
+      }
+    }
+  },
+  "variables": {
+    "commonTags": "[union(parameters('tags'), createObject('project', 'openclaw', 'environment', parameters('environment'), 'managedBy', 'bicep'))]"
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[resourceId('Microsoft.KeyVault/vaults', parameters('kvName'))]",
+      "name": "[guid(resourceGroup().id, parameters('kvName'), 'kvsecretsuser')]",
+      "properties": {
+        "principalId": "[reference(resourceId('Microsoft.Resources/deployments', 'deploy-container-app'), '2025-04-01').outputs.managedIdentityPrincipalId.value]",
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '4633458b-17de-408a-b874-0445c86b69e6')]",
+        "principalType": "ServicePrincipal"
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Resources/deployments', 'deploy-container-app')]"
+      ]
+    },
+    {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "deploy-container-app",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "environment": {
+            "value": "[parameters('environment')]"
+          },
+          "environmentId": {
+            "value": "[parameters('containerAppEnvironmentId')]"
+          },
+          "registryLoginServer": {
+            "value": "[parameters('registryLoginServer')]"
+          },
+          "imageTag": {
+            "value": "[parameters('imageTag')]"
+          },
+          "containerCpu": {
+            "value": "[parameters('containerCpu')]"
+          },
+          "containerMemory": {
+            "value": "[parameters('containerMemory')]"
+          },
+          "minReplicas": {
+            "value": "[parameters('minReplicas')]"
+          },
+          "maxReplicas": {
+            "value": "[parameters('maxReplicas')]"
+          },
+          "entraClientId": {
+            "value": "[parameters('entraClientId')]"
+          },
+          "entraClientSecret": {
+            "reference": {
+              "keyVault": {
+                "id": "[resourceId('Microsoft.KeyVault/vaults', parameters('kvName'))]"
+              },
+              "secretName": "entra-client-secret"
+            }
+          },
+          "tenantId": {
+            "value": "[tenant().tenantId]"
+          },
+          "containerAppMiId": {
+            "value": "[parameters('containerAppMiId')]"
+          },
+          "tags": {
+            "value": "[variables('commonTags')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.41.2.15936",
+              "templateHash": "12541428658588143930"
+            }
+          },
+          "parameters": {
+            "location": {
+              "type": "string",
+              "metadata": {
+                "description": "Azure region for the resource."
+              }
+            },
+            "environment": {
+              "type": "string",
+              "metadata": {
+                "description": "Environment name (dev/prod)."
+              }
+            },
+            "environmentId": {
+              "type": "string",
+              "metadata": {
+                "description": "Container Apps Environment resource ID."
+              }
+            },
+            "registryLoginServer": {
+              "type": "string",
+              "metadata": {
+                "description": "ACR login server (e.g. acropenclawprod.azurecr.io)."
+              }
+            },
+            "imageTag": {
+              "type": "string",
+              "metadata": {
+                "description": "OpenClaw container image tag."
+              }
+            },
+            "containerCpu": {
+              "type": "string",
+              "metadata": {
+                "description": "Container CPU cores."
+              }
+            },
+            "containerMemory": {
+              "type": "string",
+              "metadata": {
+                "description": "Container memory."
+              }
+            },
+            "minReplicas": {
+              "type": "int",
+              "metadata": {
+                "description": "Minimum number of replicas."
+              }
+            },
+            "maxReplicas": {
+              "type": "int",
+              "metadata": {
+                "description": "Maximum number of replicas."
+              }
+            },
+            "entraClientId": {
+              "type": "string",
+              "metadata": {
+                "description": "Entra ID App Registration Client ID for EasyAuth."
+              }
+            },
+            "entraClientSecret": {
+              "type": "securestring",
+              "metadata": {
+                "description": "Entra ID App Registration Client Secret for EasyAuth."
+              }
+            },
+            "tenantId": {
+              "type": "string",
+              "metadata": {
+                "description": "Azure AD Tenant ID."
+              }
+            },
+            "tags": {
+              "type": "object",
+              "metadata": {
+                "description": "Tags to apply to all resources."
+              }
+            },
+            "containerAppMiId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource ID of the user-assigned managed identity for ACR pull."
+              }
+            }
+          },
+          "variables": {
+            "containerAppName": "[format('ca-openclaw-{0}', parameters('environment'))]"
+          },
+          "resources": [
+            {
+              "type": "Microsoft.App/containerApps",
+              "apiVersion": "2024-03-01",
+              "name": "[variables('containerAppName')]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "identity": {
+                "type": "SystemAssigned, UserAssigned",
+                "userAssignedIdentities": {
+                  "[format('{0}', parameters('containerAppMiId'))]": {}
+                }
+              },
+              "properties": {
+                "managedEnvironmentId": "[parameters('environmentId')]",
+                "configuration": {
+                  "activeRevisionsMode": "Single",
+                  "ingress": {
+                    "external": true,
+                    "targetPort": 8080,
+                    "transport": "auto",
+                    "allowInsecure": false,
+                    "stickySessions": {
+                      "affinity": "sticky"
+                    }
+                  },
+                  "secrets": [
+                    {
+                      "name": "microsoft-provider-authentication-secret",
+                      "value": "[parameters('entraClientSecret')]"
+                    }
+                  ],
+                  "registries": [
+                    {
+                      "server": "[parameters('registryLoginServer')]",
+                      "identity": "[parameters('containerAppMiId')]"
+                    }
+                  ]
+                },
+                "template": {
+                  "containers": [
+                    {
+                      "name": "openclaw",
+                      "image": "[format('{0}/openclaw:{1}', parameters('registryLoginServer'), parameters('imageTag'))]",
+                      "resources": {
+                        "cpu": "[json(parameters('containerCpu'))]",
+                        "memory": "[parameters('containerMemory')]"
+                      },
+                      "env": [
+                        {
+                          "name": "WEBUI_AUTH",
+                          "value": "false"
+                        }
+                      ],
+                      "probes": [
+                        {
+                          "type": "Liveness",
+                          "httpGet": {
+                            "path": "/health",
+                            "port": 8080
+                          },
+                          "periodSeconds": 30,
+                          "initialDelaySeconds": 60,
+                          "failureThreshold": 5
+                        },
+                        {
+                          "type": "Readiness",
+                          "httpGet": {
+                            "path": "/health",
+                            "port": 8080
+                          },
+                          "periodSeconds": 10,
+                          "initialDelaySeconds": 30,
+                          "failureThreshold": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "scale": {
+                    "minReplicas": "[parameters('minReplicas')]",
+                    "maxReplicas": "[parameters('maxReplicas')]",
+                    "rules": [
+                      {
+                        "name": "http-scaling",
+                        "http": {
+                          "metadata": {
+                            "concurrentRequests": "50"
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "type": "Microsoft.App/containerApps/authConfigs",
+              "apiVersion": "2024-03-01",
+              "name": "[format('{0}/{1}', variables('containerAppName'), 'current')]",
+              "properties": {
+                "platform": {
+                  "enabled": true
+                },
+                "globalValidation": {
+                  "unauthenticatedClientAction": "RedirectToLoginPage",
+                  "redirectToProvider": "azureactivedirectory"
+                },
+                "identityProviders": {
+                  "azureActiveDirectory": {
+                    "enabled": true,
+                    "registration": {
+                      "clientId": "[parameters('entraClientId')]",
+                      "clientSecretSettingName": "microsoft-provider-authentication-secret",
+                      "openIdIssuer": "[format('https://sts.windows.net/{0}/v2.0', parameters('tenantId'))]"
+                    },
+                    "validation": {
+                      "allowedAudiences": [
+                        "[format('api://{0}', parameters('entraClientId'))]"
+                      ]
+                    }
+                  }
+                }
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.App/containerApps', variables('containerAppName'))]"
+              ]
+            }
+          ],
+          "outputs": {
+            "containerAppName": {
+              "type": "string",
+              "metadata": {
+                "description": "Container App resource name."
+              },
+              "value": "[variables('containerAppName')]"
+            },
+            "containerAppId": {
+              "type": "string",
+              "metadata": {
+                "description": "Container App resource ID."
+              },
+              "value": "[resourceId('Microsoft.App/containerApps', variables('containerAppName'))]"
+            },
+            "containerAppFqdn": {
+              "type": "string",
+              "metadata": {
+                "description": "Container App FQDN."
+              },
+              "value": "[reference(resourceId('Microsoft.App/containerApps', variables('containerAppName')), '2024-03-01').configuration.ingress.fqdn]"
+            },
+            "managedIdentityPrincipalId": {
+              "type": "string",
+              "metadata": {
+                "description": "Container App system-assigned Managed Identity principal ID."
+              },
+              "value": "[reference(resourceId('Microsoft.App/containerApps', variables('containerAppName')), '2024-03-01', 'full').identity.principalId]"
+            }
+          }
+        }
+      }
+    }
+  ],
+  "outputs": {
+    "containerAppName": {
+      "type": "string",
+      "metadata": {
+        "description": "Container App name."
+      },
+      "value": "[reference(resourceId('Microsoft.Resources/deployments', 'deploy-container-app'), '2025-04-01').outputs.containerAppName.value]"
+    },
+    "containerAppFqdn": {
+      "type": "string",
+      "metadata": {
+        "description": "Container App FQDN."
+      },
+      "value": "[reference(resourceId('Microsoft.Resources/deployments', 'deploy-container-app'), '2025-04-01').outputs.containerAppFqdn.value]"
+    },
+    "containerAppManagedIdentityPrincipalId": {
+      "type": "string",
+      "metadata": {
+        "description": "Container App system-assigned Managed Identity principal ID."
+      },
+      "value": "[reference(resourceId('Microsoft.Resources/deployments', 'deploy-container-app'), '2025-04-01').outputs.managedIdentityPrincipalId.value]"
+    }
+  }
+}

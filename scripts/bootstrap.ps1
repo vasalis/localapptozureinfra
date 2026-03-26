@@ -107,18 +107,22 @@ $existingRole = az rest --method GET `
 if ($existingRole.value.Count -gt 0) {
     Write-Host "  Role assignment already exists." -ForegroundColor Green
 } else {
-    $body = @{
+    $bodyObj = @{
         '@odata.type'    = '#microsoft.graph.unifiedRoleAssignment'
         principalId      = $miPrincipalId
         roleDefinitionId = $roleTemplateId
         directoryScopeId = '/'
-    } | ConvertTo-Json -Compress
+    }
+    $bodyFile = [System.IO.Path]::GetTempFileName()
+    $bodyObj | ConvertTo-Json | Set-Content -Path $bodyFile -Encoding utf8
 
     az rest --method POST `
         --uri "https://graph.microsoft.com/v1.0/roleManagement/directory/roleAssignments" `
         --headers "Content-Type=application/json" `
-        --body $body `
+        --body "@$bodyFile" `
         --output none 2>&1
+
+    Remove-Item $bodyFile -ErrorAction SilentlyContinue
 
     if ($LASTEXITCODE -ne 0) {
         Write-Error "Failed to assign directory role. Ensure you have Global Admin or Privileged Role Administrator permissions."
