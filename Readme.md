@@ -2,7 +2,7 @@
 
 Deploy [OpenClaw](https://github.com/openclaw/openclaw) on Azure Container Apps with Entra ID authentication, private networking, and Infrastructure as Code (Bicep).
 
-The same infrastructure can also run [Open WebUI](https://github.com/open-webui/open-webui) — just pass a different `-SourceImage` value at deploy time.
+The same infrastructure can also run [Open WebUI](https://github.com/open-webui/open-webui) — just pass `-App openwebui` instead of `-App openclaw` at deploy time.
 
 ## What This Deploys
 
@@ -13,7 +13,7 @@ The same infrastructure can also run [Open WebUI](https://github.com/open-webui/
 | Container App | Runs the container image with EasyAuth (Entra ID) |
 | Azure Container Registry | Stores the container image |
 | Key Vault | Stores the Entra app client secret and provider API keys |
-| Storage Account | File share (available for future use) |
+| Storage Account | File share for persistent app state (e.g., OpenClaw's `~/.openclaw/` directory) |
 | Log Analytics + App Insights | Monitoring and diagnostics |
 | Private DNS Zones | DNS resolution for private endpoints (ACR, KV, Storage) |
 | Entra ID App Registration | OAuth app for EasyAuth authentication |
@@ -97,9 +97,40 @@ After deployment, you must grant users access to the app:
 3. Go to **Users and groups** → **Add user/group**
 4. Assign the users or groups that should have access
 
-### Step 5 — Open the App
+### Step 5 — Authenticate GitHub Copilot (OpenClaw Only)
+
+OpenClaw uses GitHub's OAuth device flow to authenticate with GitHub Copilot models. This is an interactive one-time step that cannot be automated.
+
+1. **Connect to the container:**
+
+   ```powershell
+   az containerapp exec --name ca-openclaw-dev --resource-group rg-openclaw-dev
+   ```
+
+2. **Run the auth command inside the container:**
+
+   ```sh
+   openclaw models auth login-github-copilot
+   ```
+
+3. **Complete the device flow:**
+   - The command prints a one-time code and a URL (`https://github.com/login/device`)
+   - Open that URL in your browser, paste the code, and authorize the application
+   - Wait for the CLI to confirm authentication succeeded
+
+4. **Exit the container:**
+
+   ```sh
+   exit
+   ```
+
+> **Note:** The OAuth token is persisted on the Azure File Share volume mount (`/home/node/.openclaw/`), so it survives container restarts. Your GitHub account must have an active **GitHub Copilot subscription**.
+
+### Step 6 — Open the App
 
 Navigate to the Container App URL printed at the end of the deployment. You'll be redirected to Microsoft login, and after sign-in, the app loads.
+
+For OpenClaw, you can also access the Control UI at the URL printed by the deploy script (includes the gateway token).
 
 ## Project Structure
 
@@ -121,8 +152,8 @@ docs/
 
 ## Known Limitations
 
-- **Data persistence:** The app uses SQLite on ephemeral container storage by default. Data is lost on container restart. For production, configure a persistent database via the app's `DATABASE_URL` environment variable.
-- **LLM provider:** An LLM backend (OpenAI, Anthropic, Ollama, etc.) must be configured after deployment through the app's admin UI.
+- **Data persistence (OpenWebUI):** OpenWebUI uses SQLite on ephemeral container storage by default — data is lost on container restart. For production, configure a persistent database via the app's `DATABASE_URL` environment variable. OpenClaw persists its data to an Azure File Share mount, so its state survives restarts.
+- **LLM provider:** For OpenClaw, authenticate GitHub Copilot via Step 5 above or configure other providers through the Control UI. For OpenWebUI, configure an LLM backend (OpenAI, Anthropic, Ollama, etc.) through the admin UI after deployment.
 
 ---
 
