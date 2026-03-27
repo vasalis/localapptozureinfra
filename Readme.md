@@ -58,19 +58,27 @@ param entraUserAssignedMiId = '<REPLACE-WITH-USER-ASSIGNED-MI-RESOURCE-ID>'
 
 **OpenClaw (default):**
 ```powershell
-.\scripts\deploy.ps1 -Environment dev -SourceImage "ghcr.io/openclaw/openclaw:latest"
+# First deployment (imports OpenClaw image into ACR)
+.\scripts\deploy.ps1 -App openclaw -Environment dev -ImportImage -Location northeurope
+
+# Subsequent deployments (image already in ACR)
+.\scripts\deploy.ps1 -App openclaw -Environment dev
 ```
 
 **Open WebUI (alternative):**
 ```powershell
-.\scripts\deploy.ps1 -Environment dev -SourceImage "ghcr.io/open-webui/open-webui:latest" -ResourceGroupName "rg-openwebui-dev"
+# First deployment (imports OpenWebUI image into ACR)
+.\scripts\deploy.ps1 -App openwebui -Environment dev -ImportImage -Location northeurope
+
+# Subsequent deployments
+.\scripts\deploy.ps1 -App openwebui -Environment dev
 ```
 
 The script runs a clean two-phase deployment:
 
 1. **Phase 1 (Foundation):** Deploys VNet, ACR, Key Vault, Storage, Container Apps Environment, Entra App Registration, DNS zones, and monitoring
-2. **Imports** the container image into ACR
-3. **Phase 2 (Application):** Deploys the Container App with EasyAuth and role assignments (AcrPull, Key Vault Secrets User)
+2. **Imports** the container image into ACR (when `-ImportImage` is specified)
+3. **Phase 2 (Application):** Deploys the Container App with app-specific config (port, probes, env vars) and EasyAuth
 4. **Verifies** the Container App is healthy
 
 This avoids the chicken-and-egg problem — ACR exists before the image is imported, and the image exists before the Container App is created.
@@ -78,6 +86,7 @@ This avoids the chicken-and-egg problem — ACR exists before the image is impor
 Optional parameters:
 - `-Location northeurope` — Override the Azure region
 - `-ResourceGroupName "my-custom-rg"` — Override the default resource group name
+- `-ImageTag "2026.3.1"` — Override the default image tag
 
 ### Step 4 — Assign Users
 

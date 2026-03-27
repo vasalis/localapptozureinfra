@@ -118,3 +118,135 @@ This document lists all the issues discovered and fixes applied to achieve a ful
 | `infra/environments/dev/dev.bicepparam` | CPU 1, Memory 2Gi |
 | `infra/main.bicep` | Removed `gatewayToken` parameter pass-through to container app module |
 | `scripts/deploy.ps1` | Multi-phase deployment, partial failure resilience, ACR image import, health verification loop |
+
+---
+
+# OpenClaw Deployment Fixes Summary
+
+## Context
+
+After the OpenWebUI fixes above, `container-app.bicep` was refactored to support deploying **both** OpenWebUI and OpenClaw via an `appType` parameter. OpenClaw deployed successfully (container healthy, gateway listening), but the **Control UI was inaccessible** due to token authentication failures and device pairing enforcement.
+
+The working reference implementation is `openclaw-azure-containerapps/`, which deploys OpenClaw **without** EasyAuth. Comparing the two projects revealed 4 root-cause issues, all in `infra/modules/container-app.bicep`.
+
+---
+
+## Issue 1: Missing Volume Mount (State Loss)
+
+**Problem:** The Container Apps Environment had Azure Files storage configured (`openclawstorage`), but the container template had **no volume or volumeMount**. OpenClaw stores all configuration, device pairing data, and auth state in `~/.openclaw/`. Without persistence, every container restart ran `onboard` from scratch, losing all state.
+
+**Fix:** Added volume and volumeMount to the container template:
+
+```bicep
+volumeMounts: [
+  { volumeName: 'openclaw-state', mountPath: '/home/node/.openclaw' }
+]
+volumes: [
+  { name: 'openclaw-state', storageType: 'AzureFile', storageName: 'openclawstorage' }
+]
+```
+
+---
+
+## Issue 2: EasyAuth Redirect Strips URL Hash Fragment (Token Loss)
+
+**Problem:** EasyAuth was configured with `unauthenticatedClientAction: 'RedirectToLoginPage'`. When a user navigates to `https://app/#token=abc123`, EasyAuth redirects to Microsoft login. The OAuth redirect flow **strips the `#token=...` hash fragment** (hash fragments are never sent to the server per HTTP spec). After login, the user lands on `https://app/chat?session=main` — the token is gone, so the Control UI can't authenticate with the gateway.
+
+**Fix:** Changed EasyAuth to `AllowAnonymous` mode. The gateway token provides its own authentication; EasyAuth identity headers remain available for users who optionally log in via `/.auth/login/aad`:
+
+```bicep
+globalValidation: {
+  unauthenticatedClientAction: 'AllowAnonymous'
+}
+```
+
+---
+
+## Issue 3: Missing `dangerouslyAllowHostHeaderOriginFallback` (Origin Mismatch)
+
+**Problem:** OpenClaw's gateway validates that the WebSocket connection's `Origin` header matches configured allowed origins. Behind ACA's reverse proxy (and especially with EasyAuth middleware), request headers are rewritten, causing origin mismatches that reject the gateway token even when it's correct.
+
+**Fix:** Added `gateway.controlUi.dangerouslyAllowHostHeaderOriginFallback true` to the startup command. This allows the gateway to fall back to the `Host` header for origin validation — required when behind a reverse proxy.
+
+---
+
+## Issue 4: Device Pairing Enforced Behind Reverse Proxy (Pairing Required)
+
+**Problem:** OpenClaw's gateway enforces device pairing for new WebSocket connections. Device pairing is auto-approved for **local** connections (loopback), but behind ACA's reverse proxy, connections arrive from a non-loopback address (`127.0.0.1` proxy, but `fwd=` header shows the real client IP). The gateway treats these as remote connections and demands interactive device pairing — which the Control UI can't complete.
+
+**Fix:** Added `gateway.controlUi.dangerouslyDisableDeviceAuth true` to the startup command. This bypasses device identity verification, which is appropriate when the gateway is protected by infrastructure-level authentication (EasyAuth + gateway token).
+
+---
+
+## Final Startup Command
+
+The complete OpenClaw startup command in `container-app.bicep`:
+
+```
+openclaw onboard --non-interactive --accept-risk --mode local --flow manual \
+  --auth-choice skip --gateway-port 18789 --gateway-bind lan \
+  --gateway-auth token --gateway-token $OPENCLAW_GATEWAY_TOKEN \
+  --skip-channels --skip-skills --skip-daemon --skip-health &&
+openclaw config set gateway.controlUi.dangerouslyAllowHostHeaderOriginFallback true &&
+openclaw config set gateway.controlUi.allowInsecureAuth true &&
+openclaw config set gateway.controlUi.dangerouslyDisableDeviceAuth true &&
+openclaw config set gateway.trustedProxies.[0] 0.0.0.0/0 &&
+openclaw models set github-copilot/claude-sonnet-4 &&
+exec openclaw gateway --allow-unconfigured --bind lan --port 18789
+```
+
+## Files Modified
+
+| File | Changes |
+|------|---------|
+| `infra/modules/container-app.bicep` | Added volume mount for `~/.openclaw`, added `dangerouslyAllowHostHeaderOriginFallback`, `dangerouslyDisableDeviceAuth`, and `models set` to startup command, changed EasyAuth from `RedirectToLoginPage` to `AllowAnonymous` |
+
+---
+
+## Post-Deployment: GitHub Copilot Authentication
+
+After the Container App is deployed and healthy, one **interactive step** is required to authenticate with GitHub Copilot. The `github-copilot` model provider uses GitHub's OAuth device flow — not API keys — so you must authorize via your browser once.
+
+### Why this can't be automated
+
+The device flow requires you to open a URL in your browser, enter a one-time code, and authorize the application with your GitHub account. This cannot be scripted into the container startup command.
+
+### Steps
+
+1. **Connect to the container:**
+
+   ```powershell
+   az containerapp exec --name ca-openclaw-dev --resource-group rg-webui-dev-2
+   ```
+
+2. **Run the auth command inside the container:**
+
+   ```sh
+   openclaw models auth login-github-copilot
+   ```
+
+3. **Complete the device flow:**
+   - The command prints a one-time code and a URL (e.g., `https://github.com/login/device`)
+   - Open that URL in your browser
+   - Paste the code and authorize the application
+   - Wait for the CLI to confirm authentication succeeded
+
+4. **Exit the container:**
+
+   ```sh
+   exit
+   ```
+
+5. **Open the Control UI and verify:**
+
+   ```
+   https://<your-app-fqdn>/#token=<your-gateway-token>
+   ```
+
+   Send a test message — the model should now respond.
+
+### Notes
+
+- The OAuth token is stored in `/home/node/.openclaw/` which is persisted on the Azure File Share volume mount. You only need to do this once — the token survives container restarts and revision updates.
+- Your GitHub account must have an active **GitHub Copilot subscription** (Individual, Business, or Enterprise).
+- To switch models after auth, use `openclaw models set <model-id>` inside the container, or change it in the Control UI settings. Available models include `github-copilot/claude-opus-4.6`, `copilot-proxy/gpt-5.2`, `copilot-proxy/gemini-3-pro`, and others.

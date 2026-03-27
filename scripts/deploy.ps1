@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Deploys the OpenClaw infrastructure to Azure.
+    Deploys OpenClaw or OpenWebUI infrastructure to Azure.
 
 .DESCRIPTION
     Two-phase deployment orchestration:
@@ -17,38 +17,46 @@
       - Bicep CLI installed (comes with Azure CLI)
       - User-Assigned MI created via bootstrap.ps1 and its resource ID in the .bicepparam file
 
+.PARAMETER App
+    Application to deploy: 'openclaw' or 'openwebui'. Default: openclaw.
+    The container image is hardcoded per app.
+
 .PARAMETER Environment
     Target environment (dev or prod). Default: dev
 
 .PARAMETER Location
     Azure region. Default: westeurope
 
-.PARAMETER SourceImage
-    Source container image to import into ACR (e.g. ghcr.io/openclaw/openclaw:latest).
-    Required on first deployment. If omitted, image import is skipped (assumes image already in ACR).
+.PARAMETER ImageTag
+    Override the default image tag. Defaults: 'latest' for OpenWebUI, '2026.3.1' for OpenClaw.
+
+.PARAMETER ImportImage
+    Import the container image into ACR. Required on first deployment or when
+    changing the image tag. Skipped by default on subsequent deployments.
 
 .EXAMPLE
-    # ── OpenClaw ──────────────────────────────────────────────────────────────
+    # ── OpenClaw ─────────────────────────────────────────────────────────────
 
-    # First deployment — OpenClaw (North Europe, custom RG)
-    .\deploy.ps1 -Environment dev -SourceImage "ghcr.io/openclaw/openclaw:latest" -Location northeurope -ResourceGroupName "rg-openclaw-dev"
+    # First deployment (imports image into ACR)
+    .\deploy.ps1 -App openclaw -Environment dev -ImportImage -Location northeurope
 
-    # Subsequent deployments — infrastructure already exists, image already in ACR
-    .\deploy.ps1 -Environment dev -ResourceGroupName "rg-openclaw-dev"
+    # Subsequent deployments (image already in ACR)
+    .\deploy.ps1 -App openclaw -Environment dev
 
-    # Update to a specific OpenClaw release
-    .\deploy.ps1 -Environment dev -SourceImage "ghcr.io/openclaw/openclaw:2026.3.23" -ResourceGroupName "rg-openclaw-dev"
+    # ── OpenWebUI ───────────────────────────────────────────────────────────
 
-    # ── OpenWebUI (alternative) ────────────────────────────────────────────────
+    # First deployment
+    .\deploy.ps1 -App openwebui -Environment dev -ImportImage -Location northeurope
 
-    # First deployment — OpenWebUI
-    .\deploy.ps1 -Environment dev -SourceImage "ghcr.io/open-webui/open-webui:latest" -Location northeurope -ResourceGroupName "rg-openwebui-dev"
-
-    # Update to a specific OpenWebUI release
-    .\deploy.ps1 -Environment dev -SourceImage "ghcr.io/open-webui/open-webui:0.6.0" -ResourceGroupName "rg-openwebui-dev"
+    # Subsequent deployments
+    .\deploy.ps1 -App openwebui -Environment dev
 #>
 
 param(
+    [Parameter()]
+    [ValidateSet('openclaw', 'openwebui')]
+    [string]$App = 'openclaw',
+
     [Parameter()]
     [ValidateSet('dev', 'prod')]
     [string]$Environment = 'dev',
@@ -60,10 +68,28 @@ param(
     [string]$ResourceGroupName = '',
 
     [Parameter()]
-    [string]$SourceImage = ''
+    [string]$ImageTag = '',
+
+    [switch]$ImportImage
 )
 
 $ErrorActionPreference = 'Stop'
+
+# ── Hardcoded image sources and default tags ──
+$AppConfig = @{
+    'openclaw' = @{
+        SourceImage = 'ghcr.io/openclaw/openclaw'
+        DefaultTag  = '2026.3.1'
+    }
+    'openwebui' = @{
+        SourceImage = 'ghcr.io/open-webui/open-webui'
+        DefaultTag  = 'latest'
+    }
+}
+
+$config = $AppConfig[$App]
+if (-not $ImageTag) { $ImageTag = $config.DefaultTag }
+$sourceImage = "$($config.SourceImage):$ImageTag"
 
 if (-not $ResourceGroupName) {
     $ResourceGroupName = "rg-openclaw-$Environment"
@@ -77,6 +103,7 @@ $ParameterFile = Join-Path $PSScriptRoot "..\infra\environments\$Environment\$En
 # ══════════════════════════════════════════════════════
 
 Write-Host "`n=== Pre-flight Checks ===" -ForegroundColor Cyan
+Write-Host "  Application:  $App ($sourceImage)" -ForegroundColor Green
 
 # Azure CLI
 $azVersionOutput = az version --output json 2>$null
@@ -185,22 +212,16 @@ $acrName = $foundationOutputs.containerRegistryName.value
 # 4. Import Container Image to ACR
 # ══════════════════════════════════════════════════════
 
-if ($SourceImage) {
+if ($ImportImage) {
     Write-Host "`n=== Importing Container Image ===" -ForegroundColor Cyan
 
-    if ($SourceImage -match ':([^:]+)$') {
-        $imageTag = $Matches[1]
-    } else {
-        $imageTag = 'latest'
-    }
-
-    Write-Host "  Source: $SourceImage"
-    Write-Host "  Target: $acrName.azurecr.io/openclaw:$imageTag"
+    Write-Host "  Source: $sourceImage"
+    Write-Host "  Target: $acrName.azurecr.io/${App}:$ImageTag"
 
     az acr import `
         --name $acrName `
-        --source $SourceImage `
-        --image "openclaw:$imageTag" `
+        --source $sourceImage `
+        --image "${App}:$ImageTag" `
         --force 2>&1
 
     if ($LASTEXITCODE -ne 0) {
@@ -209,7 +230,7 @@ if ($SourceImage) {
     Write-Host "  Image imported successfully." -ForegroundColor Green
 } else {
     Write-Host "`n=== Skipping Image Import ===" -ForegroundColor Yellow
-    Write-Host "  No -SourceImage provided. Assuming image already exists in ACR."
+    Write-Host "  Use -ImportImage to pull and import the container image into ACR."
 }
 
 # ══════════════════════════════════════════════════════
@@ -218,22 +239,30 @@ if ($SourceImage) {
 
 Write-Host "`n=== Phase 2: Deploying Container App ===" -ForegroundColor Cyan
 
-$deploymentName2 = "openclaw-$Environment-app-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+# Generate a 256-bit gateway token for OpenClaw
+$GatewayToken = ''
+if ($App -eq 'openclaw') {
+    $bytes = New-Object byte[] 32
+    [System.Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
+    $GatewayToken = [BitConverter]::ToString($bytes).Replace('-', '').ToLower()
+    Write-Host "  Gateway token generated." -ForegroundColor Green
+}
 
-# Resolve image tag (from -SourceImage or default)
-if (-not $imageTag) { $imageTag = 'latest' }
+$deploymentName2 = "openclaw-$Environment-app-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
 
 $deployOutput2 = az deployment group create `
     --resource-group $ResourceGroupName `
     --template-file $AppTemplate `
     --parameters `
         environment=$Environment `
+        appType=$App `
         containerAppEnvironmentId=$($foundationOutputs.containerAppEnvironmentId.value) `
         registryLoginServer=$($foundationOutputs.containerRegistryLoginServer.value) `
         containerAppMiId=$($foundationOutputs.containerAppMiId.value) `
         kvName=$($foundationOutputs.keyVaultName.value) `
         entraClientId=$($foundationOutputs.entraAppClientId.value) `
-        imageTag=$imageTag `
+        imageTag=$ImageTag `
+        gatewayToken=$GatewayToken `
     --name $deploymentName2 `
     --output json 2>&1
 
@@ -291,6 +320,18 @@ if ($healthy) {
 
 Write-Host "`n=== Deployment Complete ===" -ForegroundColor Green
 Write-Host "  App URL: $appUrl"
+
+if ($App -eq 'openclaw') {
+    $controlUiUrl = "$appUrl/#token=$GatewayToken"
+    Write-Host ""
+    Write-Host "  ┌───────────────────────────────────────────────────────────────────┐" -ForegroundColor Yellow
+    Write-Host "  │  GATEWAY TOKEN (save this — needed for Control UI access):        │" -ForegroundColor Yellow
+    Write-Host "  │  $GatewayToken  │" -ForegroundColor Yellow
+    Write-Host "  └───────────────────────────────────────────────────────────────────┘" -ForegroundColor Yellow
+    Write-Host ""
+    Write-Host "  Control UI: $controlUiUrl" -ForegroundColor Green
+}
+
 Write-Host ""
 Write-Host "Remaining steps:" -ForegroundColor Yellow
 Write-Host "  1. Assign users/groups: Entra Admin Center -> Enterprise Apps -> openclaw-$Environment -> Users and groups"

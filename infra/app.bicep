@@ -1,6 +1,6 @@
 // ══════════════════════════════════════════════════════════════
-// OpenClaw on Azure — Application Deployment
-// ══════════════════════════════════════════════════════════════
+// Application Deployment (OpenWebUI or OpenClaw)
+// ════════════════════════════════════════════════════════════
 // Deploys the Container App with EasyAuth and Key Vault role assignment.
 // Requires the foundation infrastructure (main.bicep) to be deployed
 // first, and the container image to exist in ACR.
@@ -10,6 +10,7 @@
 //     --resource-group rg-openclaw-dev \
 //     --template-file infra/app.bicep \
 //     --parameters environment=dev \
+//                  appType=openclaw \
 //                  containerAppEnvironmentId=<from-foundation> \
 //                  registryLoginServer=<from-foundation> \
 //                  containerAppMiId=<from-foundation> \
@@ -24,6 +25,10 @@ targetScope = 'resourceGroup'
 @description('Environment name (dev/prod).')
 @allowed(['dev', 'prod'])
 param environment string
+
+@description('Application to deploy.')
+@allowed(['openwebui', 'openclaw'])
+param appType string = 'openclaw'
 
 @description('Azure region.')
 param location string = resourceGroup().location
@@ -63,6 +68,10 @@ param maxReplicas int = 1
 @description('Resource tags.')
 param tags object = {}
 
+@secure()
+@description('OpenClaw gateway auth token (256-bit hex). Auto-generated if empty.')
+param gatewayToken string = ''
+
 // ── Computed Values ──
 
 var commonTags = union(tags, {
@@ -80,14 +89,15 @@ resource keyVault 'Microsoft.KeyVault/vaults@2023-07-01' existing = {
 }
 
 // ══════════════════════════════════════════════════════════════
-// Container App (Open WebUI) + EasyAuth
-// ══════════════════════════════════════════════════════════════
+// Container App + EasyAuth
+// ════════════════════════════════════════════════════════════
 
 module containerApp 'modules/container-app.bicep' = {
   name: 'deploy-container-app'
   params: {
     location: location
     environment: environment
+    appType: appType
     environmentId: containerAppEnvironmentId
     registryLoginServer: registryLoginServer
     imageTag: imageTag
@@ -99,6 +109,7 @@ module containerApp 'modules/container-app.bicep' = {
     entraClientSecret: keyVault.getSecret('entra-client-secret')
     tenantId: tenant().tenantId
     containerAppMiId: containerAppMiId
+    gatewayToken: gatewayToken
     tags: commonTags
   }
 }
@@ -130,3 +141,7 @@ output containerAppFqdn string = containerApp.outputs.containerAppFqdn
 
 @description('Container App system-assigned Managed Identity principal ID.')
 output containerAppManagedIdentityPrincipalId string = containerApp.outputs.managedIdentityPrincipalId
+
+#disable-next-line outputs-should-not-contain-secrets
+@description('OpenClaw Control UI URL (with embedded token).')
+output controlUiUrl string = containerApp.outputs.controlUiUrl

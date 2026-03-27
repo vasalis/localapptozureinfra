@@ -90,3 +90,22 @@ Please do the following:
 
 1. Review git history and figure out where the glitch took place.
 2. The implementation is using as an argument the public docker image to be used, right? If I just change the url of the docker image will everything work? if so, please propose the command.
+
+## Making changes for OpenClaw to work.
+### This was executed on the CLI.
+
+On this folder there are two projects 1. DevDayPresentation 2. openclaw-azure<>. Please do the following: 1. On the
+project DevDaysPresenation there is the option to deploy an OpenClaw instance, however it is not working very well
+- it is getting deployed as it is supposed to do, with EasyAuth enabled, but there are some issues after the
+deployment with the configuration (token and pairing issues). The openclaw-azure-contaierapps is similar, it is not
+using the EasyAuth and it has solved the token and device pairing issues.
+
+Please do the following: 1. Review the openclaw-azure-containerapps project and the DevDaysOne, find the
+differences between them and could explain the issues that I mentioned. 2. Implement the changes on the devdays
+one.  3. Deploy a new version of OpenClaw using the existing Azure infra under rg-webui-dev-2 resource group. 4.
+Use the terminal to do things and your playwright server to launch the browser and verify that things work.
+
+Ask me if you need to log you in the terminal or to the browser.
+
+First plan how to address this, then implement, then deploy, then test. Using data from the test iterate changes
+until it is fixed. Once fixed create a summary of the changes needed and put it under the DevDays project.
